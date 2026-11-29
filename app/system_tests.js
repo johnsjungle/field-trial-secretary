@@ -171,6 +171,23 @@
             same(sortDrawGroupsForPrint(groups, trial).map((group) => group.stake), ['Open', 'Specials', 'Veteran'], 'AKC print order changed.');
             return 'Open, Specials, Veteran';
         }));
+        results.push(check('tie-ribbon-associations', 'Scoring & Results', 'Wide tie ranges and AKC fifth / ASFA NBQ ribbons', () => {
+            same([displayTieLabel('2-3-4-5 Tie'), displayTieLabel('2-3-4-NBQ Tie')], ['2-5 Tie', '2-NBQ Tie'], 'Tie ranges were truncated.');
+            const group = { finalDraw: { courses: [{number: 1, hounds: [{entryId: 'fifth', callName: 'Fifth Hound', placement: '5'}]}] } };
+            assert(ribbonPlacementsForGroup(group, {association: 'AKC'})['5'] === 'Fifth Hound', 'AKC fifth place was omitted.');
+            assert(ribbonPlacementsForGroup(group, {association: 'ASFA'}).NBQ === 'Fifth Hound', 'ASFA fifth position must display NBQ.');
+            return 'Full tie ranges; AKC 5th and ASFA NBQ included';
+        }));
+        results.push(check('resolved-runoff-records', 'Official Forms', 'Updated record printing waits for resolved runoffs', () => {
+            const hound = {entryId: 'tie-hound', tieBreakLabel: '2-3 Tie', tieBreakScore: '80', placement: '2-3 Tie'};
+            const trial = {preliminaryDraw: {groups: [{id: 'tie-stake', courses: [{hounds: [hound]}], finalDraw: {courses: [{hounds: [hound]}]}}]}};
+            assert(updatedRunoffRecordGroupIds(trial).length === 0, 'An unresolved tie selected a record sheet.');
+            hound.placement = '2';
+            same(updatedRunoffRecordGroupIds(trial), ['tie-stake'], 'Resolved tie did not select its sheet.');
+            trial.printStatusFingerprints = {runoffRecordSheets: Object.fromEntries(runoffRecordSheetSnapshots(trial))};
+            assert(updatedRunoffRecordGroupIds(trial).length === 0, 'Unchanged result selected another sheet.');
+            return 'Pending excluded; resolved included; unchanged omitted';
+        }));
         results.push(check('roll-call-payment', 'Roll Call', 'Paid or unpaid status is an optional print column', () => {
             const control = document.getElementById('rollCallShowPayment');
             assert(control, 'Missing paid/unpaid roll-call option.');

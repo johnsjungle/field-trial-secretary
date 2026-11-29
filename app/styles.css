@@ -2626,6 +2626,15 @@ tbody tr.row-flash td {
     -webkit-print-color-adjust: exact;
 }
 
+.ribbon-report-table .ribbon-fifth,
+.ribbon-report-table col.ribbon-fifth {
+    background: #ffe1ed !important;
+    background-color: #ffe1ed !important;
+    color: #17211f;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+}
+
 .ribbon-report-table .ribbon-fourth,
 .ribbon-report-table col.ribbon-fourth {
     background: #fff2a8 !important;

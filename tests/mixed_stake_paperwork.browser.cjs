@@ -72,10 +72,13 @@ const server = http.createServer((req, res) => {
                 const legacyPrelimsPreserved=JSON.stringify(trial.preliminaryDraw.groups.filter(g=>!g.finalsOnly).map(g=>g.courses))===prelimBefore;
                 const corrected=trial.preliminaryDraw.groups.find(g=>g.finalDraw);
                 corrected.runoffs=[{key:'tie',courses:[{hounds:[{entryId:'open',tieBreakScore:'80'}]}]}];
+                const tiedHound = corrected.finalDraw.courses.flatMap(c=>c.hounds).find(h=>h.entryId==='open');
+                Object.assign(tiedHound,{tieBreakLabel:'2-3 Tie',tieBreakScore:'80',placement:'2'});
                 const first=updatedRunoffRecordGroupIds(trial);
                 trial.printStatusFingerprints={runoffRecordSheets:Object.fromEntries(runoffRecordSheetSnapshots(trial))};
                 const unchanged=updatedRunoffRecordGroupIds(trial);
                 corrected.runoffs[0].courses[0].hounds[0].tieBreakScore='81';
+                tiedHound.tieBreakScore='81';
                 const changed=updatedRunoffRecordGroupIds(trial);
                 return {combinedCount:combined.courses[0].hounds.length,combinedStake:combined.stake,redrawnCount,separated,lockedPreserved,stakeFinalsCount,finalsCount,placements,otherPreserved,legacyFinals:legacyFinals.map(g=>({stake:g.stake,mixed:g.mixedStake,count:g.finalDraw.courses[0].hounds.length})),legacyPrelimsPreserved,first,unchanged,changed,button:!!document.getElementById('printUpdatedRecordSheetsButton')};
             } finally {Object.assign(window,original);}

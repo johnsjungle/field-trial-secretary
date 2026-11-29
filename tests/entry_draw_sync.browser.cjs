@@ -1,6 +1,18 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
 const { chromium } = require('C:/Users/johns/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const assert = require('node:assert/strict');
+const root = path.resolve('app');
+const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    const filename = path.resolve(root, '.' + decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
+    if (!filename.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(filename)] || 'application/octet-stream';
+    fs.readFile(filename, (error, data) => error ? res.writeHead(404).end() : res.writeHead(200, { 'Content-Type': type }).end(data));
+});
 (async () => {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const browser = await chromium.launch({ headless: true, executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' });
     try {
         const page = await browser.newPage();
@@ -14,7 +26,7 @@ const assert = require('node:assert/strict');
             if (path === '/api/state') return route.fulfill({ json: { ok: true, state: null } });
             return route.fulfill({ json: { ok: true } });
         });
-        await page.goto('http://127.0.0.1:8765/', { waitUntil: 'networkidle' });
+        await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
         await page.locator('#startupSplash').waitFor({ state: 'hidden', timeout: 10000 });
         const details = await page.evaluate(() => {
             const trial = {
@@ -58,5 +70,6 @@ const assert = require('node:assert/strict');
         console.log('Pink guide warning, preliminary draw popup, safe cancellation, and trial-change reset passed.');
     } finally {
         await browser.close();
+        await new Promise((resolve) => server.close(resolve));
     }
 })().catch(error => { console.error(error); process.exitCode = 1; });

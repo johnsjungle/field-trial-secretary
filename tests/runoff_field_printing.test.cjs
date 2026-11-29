@@ -53,6 +53,7 @@ const context = vm.createContext({
     console,
     Date,
     clean: (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]+/g, ''),
+    displayTieLabel: (value) => value,
     collectRunoffItems: () => items,
     drawnRunoffForItem: (_trial, item) => item.runoff,
     groupTitle: (group) => group.breed + ' ' + group.stake,

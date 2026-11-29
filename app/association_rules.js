@@ -32,6 +32,8 @@
     }
     function placementNumber(value, association) {
         const normalized = String(value || '').trim().toUpperCase();
+        // Older AKC runoff results sometimes saved the ASFA fifth-place label.
+        if (normalized === 'NBQ') return 5;
         const labels = profileForAssociation(association).placementLabels.map((label) => label.toUpperCase());
         const index = labels.indexOf(normalized);
         return index >= 0 ? index + 1 : Number(normalized);

@@ -7,6 +7,41 @@ import server
 
 
 class FinalsStakeCorrectionTests(unittest.TestCase):
+    def test_prelim_stake_move_prints_in_destination_record_sheet(self):
+        trial = {
+            "association": "ASFA",
+            "entries": [{"id": "saluki", "callName": "Saluki", "breed": "SA", "className": "Open"}],
+            "preliminaryDraw": {"groups": [
+                {"id": "sa-fch", "breed": "SA", "stake": "Field Champion", "courses": [
+                    {"number": 1, "hounds": [{"entryId": "other", "stake": "Field Champion"}]},
+                ]},
+                {"id": "sa-open", "breed": "SA", "stake": "Open", "courses": [
+                    {"number": 2, "hounds": [{"entryId": "saluki", "stake": "Open", "blanketColor": "Yellow"}]},
+                ]},
+            ]},
+        }
+        fch = server.record_groups_for_print(trial, group_id="sa-fch")
+        opened = server.record_groups_for_print(trial, group_id="sa-open")
+        self.assertFalse(any(row["callName"] == "Saluki" for group in fch
+                             for row in server.asfa_record_rows(trial, group)))
+        self.assertTrue(any(row["callName"] == "Saluki" for group in opened
+                            for row in server.asfa_record_rows(trial, group)))
+
+    def test_lone_fch_saluki_becomes_new_open_record_group(self):
+        trial = {
+            "association": "ASFA",
+            "entries": [{"id": "saluki", "callName": "Saluki", "breed": "SA", "className": "Open"}],
+            "preliminaryDraw": {"groups": [{
+                "id": "sa-open-corrected", "breed": "SA", "stake": "Open",
+                "courses": [{"number": 1, "hounds": [{
+                    "entryId": "saluki", "stake": "Open", "blanketColor": "Yellow",
+                }]}],
+            }]},
+        }
+        groups = server.record_groups_for_print(trial)
+        self.assertEqual([(group["breed"], group["stake"]) for group in groups], [("SA", "Open")])
+        self.assertEqual(server.asfa_record_rows(trial, groups[0])[0]["callName"], "Saluki")
+
     def test_record_rows_move_to_corrected_stake_without_losing_prelim_scores(self):
         groups = [{
             "id": "rr-open",

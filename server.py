@@ -2193,7 +2193,7 @@ def draw_akc_overlay(pdf: canvas.Canvas, trial: dict, course_blocks: list[dict],
             pdf.setFont("Helvetica-Bold", 7)
             pdf.drawCentredString(column_x + 18, y_from_top(block_top + course_num_y_offset + 16), "Flight " + flight)
 
-        runoff_label = str(block.get("runoffText") or "").strip()
+        runoff_label = compact_tie_label(block.get("runoffText"))
         if runoff_label:
             pdf.setFont("Helvetica-Bold", 8)
             pdf.drawString(column_x + yellow_x_offset, y_from_top(block_top + max(yellow_y_offset, pink_y_offset, blue_y_offset) + 12), safe_text("Runoff: " + runoff_label, 36))
@@ -4567,7 +4567,7 @@ def asfa_record_placement_text(placement: object, award: object) -> str:
     return award_text
 
 
-def original_stake_tie_labels_by_entry(group: dict) -> dict[str, str]:
+def original_stake_tie_labels_by_entry(group: dict, association: str = "ASFA") -> dict[str, str]:
     score_groups: dict[float, list[str]] = {}
     for course in (group.get("finalDraw") or {}).get("courses") or []:
         for hound in course.get("hounds") or []:
@@ -4587,8 +4587,8 @@ def original_stake_tie_labels_by_entry(group: dict) -> dict[str, str]:
         placement_end = placement_start + len(entry_ids) - 1
         if len(entry_ids) > 1 and placement_start <= 5:
             visible_end = min(placement_end, 5)
-            placement_names = ["NBQ" if number == 5 else str(number) for number in range(placement_start, visible_end + 1)]
-            label = "-".join(placement_names)
+            placement_names = ["NBQ" if number == 5 and clean_text(association) != "AKC" else str(number) for number in range(placement_start, visible_end + 1)]
+            label = placement_names[0] if len(placement_names) == 1 else f"{placement_names[0]}-{placement_names[-1]}"
             for entry_id in entry_ids:
                 labels[entry_id] = label
         placement_start = placement_end + 1
@@ -4596,7 +4596,7 @@ def original_stake_tie_labels_by_entry(group: dict) -> dict[str, str]:
 
 def stake_runoff_boxes_by_entry(trial: dict, group: dict) -> dict[str, dict[str, str]]:
     boxes: dict[str, dict[str, str]] = {}
-    original_tie_labels = original_stake_tie_labels_by_entry(group)
+    original_tie_labels = original_stake_tie_labels_by_entry(group, trial.get("association") or "ASFA")
     final_tie_state = {
         str(hound.get("entryId") or ""): hound
         for course in (group.get("finalDraw") or {}).get("courses") or []
@@ -4858,8 +4858,15 @@ def runoff_record_value(
     return str(code or "")
 
 
+def compact_tie_label(value: object) -> str:
+    def compact(match):
+        parts = match.group().split("-")
+        return f"{parts[0]}-{parts[-1]}"
+    return re.sub(r"\b(?:\d+|NBQ)(?:-(?:\d+|NBQ)){2,}", compact, str(value or "").strip(), flags=re.I)
+
+
 def concise_tie_label(value: object) -> str:
-    text = str(value or "").replace(" Runoff", "").replace(" Tie", "").strip()
+    text = compact_tie_label(value).replace(" Runoff", "").replace(" Tie", "").strip()
     return text or "Tie"
 
 
@@ -6078,7 +6085,7 @@ def build_akc_judge_overlay(trial: dict, course: dict) -> bytes:
     pdf.setFont("Helvetica", 8)
     draw_akc_course_check(pdf, course.get("course"))
     draw_akc_split_stake_mark(pdf, course.get("flight"))
-    runoff_text = str(course.get("runoffText") or "").strip()
+    runoff_text = compact_tie_label(course.get("runoffText"))
     if runoff_text:
         stake = str(course.get("stake") or "").strip()
         label = f"RUNOFF FOR {runoff_text}"
@@ -6456,7 +6463,7 @@ def draw_asfa_phase_mark(pdf: canvas.Canvas, x: float, y_adjust: float, layout: 
 
 
 def draw_asfa_runoff_text(pdf: canvas.Canvas, x: float, runoff_text: object, y_adjust: float, layout: dict) -> None:
-    text = str(runoff_text or "").replace(" Tie", "").replace(" Runoff", "").strip()
+    text = concise_tie_label(runoff_text) if str(runoff_text or "").strip() else ""
     if not text:
         return
     pdf.setFont("Helvetica-Bold", layout["fontSize"])
@@ -7988,7 +7995,7 @@ def draw_asfa_phase_mark(pdf: canvas.Canvas, x: float, y_adjust: float, layout: 
 
 
 def draw_asfa_runoff_text(pdf: canvas.Canvas, x: float, runoff_text: object, y_adjust: float, layout: dict) -> None:
-    text = str(runoff_text or "").replace(" Tie", "").replace(" Runoff", "").strip()
+    text = concise_tie_label(runoff_text) if str(runoff_text or "").strip() else ""
     if not text:
         return
     pdf.setFont("Helvetica-Bold", layout["fontSize"])

@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "0.5.10",
-  "releaseDate": "2026-10-31",
+  "version": "0.5.11",
+  "releaseDate": "2026-11-28",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v0.5.10",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v0.5.11",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Fixes mixed-stake prelim/finals draws, Veteran and mixed AKC judge-sheet labels, and missing BOB colors. Adds changed-runoff record-sheet printing and a manual placement-reset reminder after score corrections."
+  "notes": "Adds guarded stake corrections after the preliminary draw, preserving other courses and blankets while clearing affected scores. Improves five-way tie, fifth-place ribbon, and resolved-runoff paperwork."
 }

@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "0.5.11",
+      "date": "2026-11-28",
+      "channel": "stable",
+      "status": "pending",
+      "summary": "Adds guarded stake corrections after the preliminary draw and improves five-way tie, fifth-place ribbon, and resolved-runoff paperwork.",
+      "releaseUrl": "",
+      "downloads": {},
+      "readmeUrl": "",
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/master/docs/RELEASE_NOTES_0.5.11.md"
+    },
+    {
       "version": "0.5.10",
       "date": "2026-10-31",
       "channel": "stable",
@@ -791,5 +802,5 @@
     }
   ],
   "releasesUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases",
-  "generatedAt": "2026-10-31"
+  "generatedAt": "2026-11-28"
 }

@@ -6,7 +6,7 @@
     <title>HALO</title>
     <link rel="icon" href="assets/halo-icon.png" type="image/png">
     <link rel="shortcut icon" href="assets/halo-icon.ico">
-    <link rel="stylesheet" href="styles.css?v=20261025-entry-sync">
+    <link rel="stylesheet" href="styles.css?v=20261102-tie-ribbons">
 </head>
 <body>
     <div class="startup-splash" id="startupSplash" aria-hidden="true">
@@ -968,7 +968,7 @@
                             <button type="button" class="secondary small" id="redrawAllRunoffsButton">Draw All Runoffs</button>
                             <button type="button" class="secondary small report-button" id="printRunoffDrawSheetButton">Print Runoff Draw Sheet</button>
                             <button type="button" class="secondary small report-button" id="printAllRunoffJudgeSheetsButton">Print Runoff Judge Sheets</button>
-                            <button type="button" class="secondary small report-button" id="printUpdatedRecordSheetsButton" data-help="Prints only stake record sheets changed by tie or BOB runoffs since the last record-sheet PDF was created. Unresolved ties remain marked as ties.">Print Updated Record Sheets Only</button>
+                            <button type="button" class="secondary small report-button" id="printUpdatedRecordSheetsButton" data-help="Prints only stake record sheets with newly resolved or corrected tie/BOB results since their last PDF. Drawing colors or entering incomplete runoff scores does not select a sheet.">Print Updated Record Sheets Only</button>
                         </div>
                     </div>
                     <div class="form-message compact" id="runoffMessage"></div>
@@ -2080,7 +2080,7 @@
     <script src="vendor/sheetjs/xlsx.full.min.js"></script>
     <script src="asfa_recent_hounds.js"></script>
     <script src="default_form_alignment.js?v=20260802"></script>
-    <script src="association_rules.js?v=20260808-akc-foundation"></script>
+    <script src="association_rules.js?v=20261102-tie-ribbons"></script>
     <script src="akc_tests.js?v=20260929-jcqc"></script>
     <script src="akc_tests_ui.js?v=20260930-qc-book"></script>
     <script src="specialty_stakes.js"></script>
@@ -2088,9 +2088,9 @@
     <script src="bie_rounds.js?v=20260913-bie-balanced-courses"></script>
     <script src="test_trial_tools.js"></script>
     <script src="updates.js?v=20260930-halo-brand"></script>
-    <script src="script.js?v=20261031-mixed-stake-paperwork"></script>
+    <script src="script.js?v=20261128-stake-correction-guard"></script>
     <script src="hound_database_import.js?v=20260810-mac-file-picker"></script>
     <script src="help.js?v=20260930-qc-book"></script>
-    <script src="system_tests.js?v=20261028-worker-specials"></script>
+    <script src="system_tests.js?v=20261102-tie-ribbons"></script>
 </body>
 </html>

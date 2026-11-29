@@ -8138,6 +8138,22 @@ function moveDrawHound(entryId, targetValue) {
     const sourceGroup = draw.groups
         .find((group) => (group.courses || []).some((course) => (course.hounds || []).some((hound) => hound.entryId === entryId)));
     const targetGroup = draw.groups.find((group) => group.id === targetGroupId);
+    const sourceCourse = (sourceGroup?.courses || []).find((course) => (course.hounds || []).some((hound) => hound.entryId === entryId));
+    const targetCourse = (targetGroup?.courses || []).find((course) => course.id === targetCourseId);
+    if ((sourceCourse?.hounds || []).some(houndHasPrelimResult)
+        || (targetCourse?.hounds || []).some(houndHasPrelimResult)) {
+        showMessage(rollCallMessage, 'A scored course cannot be moved. Clear its preliminary scores before changing the course or blanket assignments.', 'warning');
+        render();
+        return;
+    }
+    if (sourceGroup && targetGroup && sourceGroup.id !== targetGroup.id
+        && (clean(sourceGroup.breed) !== clean(targetGroup.breed)
+            || (!sourceGroup.mixedStake && !targetGroup.mixedStake
+                && clean(sourceGroup.stake) !== clean(targetGroup.stake)))) {
+        showMessage(rollCallMessage, 'Use Correct Stake for a stake change. Manual moves must stay within the same breed and stake.', 'warning');
+        render();
+        return;
+    }
     if (
         ((sourceGroup && isPreliminaryDrawGroupLocked(trial, sourceGroup)) || (targetGroup && isPreliminaryDrawGroupLocked(trial, targetGroup)))
         && sourceGroup
@@ -8200,6 +8216,96 @@ function moveDrawHound(entryId, targetValue) {
     render();
 }
 
+function clearPrelimCourseScores(course) {
+    return { ...course, hounds: (course.hounds || []).map((hound) => ({
+        ...hound,
+        prelimJudge1Score: '', prelimJudge2Score: '', prelimScore: '',
+        prelimOutcome: '', prelimScoreNotes: '', prelimScoredAt: '', postPrelimOutcome: '',
+    })) };
+}
+
+function preliminaryStakeCorrectionOptions(trial, entry, source) {
+    if (!entry || !source || source.mixedStake || source.finalsOnly || isLciEntryData(entry.breed, source.stake)) return [];
+    return rulesForTrial(trial).regularStakes.filter((stake) =>
+        clean(stake) !== clean(source.stake)
+        && (clean(stake) !== 'SINGLES' || trial.singlesOffered)
+        && !asfaEntryEligibilityProblem(entry, stake, trial.association));
+}
+
+async function correctPreliminaryEntryStake(entryId, destinationStake, { renderAfter = true } = {}) {
+    const trial = readForm();
+    const draw = trial.preliminaryDraw;
+    const entry = (trial.entries || []).find((item) => item.id === entryId);
+    const source = (draw?.groups || []).find((group) => (group.courses || [])
+        .some((course) => (course.hounds || []).some((hound) => hound.entryId === entryId)));
+    if (!preliminaryStakeCorrectionOptions(trial, entry, source).includes(destinationStake)) {
+        showMessage(rollCallMessage, 'Choose an eligible stake offered by this trial.', 'warning');
+        return false;
+    }
+    const destinationBreed = destinationStake === 'Singles' ? 'Singles' : runGroupBreedForEntry({ ...entry, className: 'Open' });
+    const sourceCourse = (source.courses || []).find((course) => (course.hounds || []).some((hound) => hound.entryId === entryId));
+    const destinationGroup = (draw.groups || []).find((group) => !group.finalsOnly
+        && clean(group.breed) === clean(destinationBreed) && clean(group.stake) === clean(destinationStake));
+    const affectedGroups = [source, destinationGroup].filter(Boolean);
+    const hasDownstreamWork = affectedGroups.some((group) => group.finalDraw
+        || (group.runoffs || []).length || (group.runoffHistory || []).length)
+        || (draw.groups || []).some((group) => group.finalsOnly && group.finalDraw
+            && [source, destinationGroup].some((affected) => affected && clean(group.breed) === clean(affected.breed)
+                && clean(group.stake) === clean(affected.stake)))
+        || (trial.bobRunoffs || []).some((runoff) => clean(runoff.breed) === clean(source.breed)
+            || clean(runoff.breed) === clean(destinationBreed))
+        || Boolean(trial.scorebook?.bif?.draw || trial.scorebook?.bif?.roundHistory?.length
+            || trial.scorebook?.bif?.preQualifierHistory?.length);
+    if (trial.archivedAt || trial.scorebook?.prelimsLocked || hasDownstreamWork) {
+        showMessage(rollCallMessage, 'Unlock prelims and clear existing finals, runoffs, or BIF work before correcting a preliminary stake.', 'warning');
+        return false;
+    }
+    const affected = (sourceCourse.hounds || []).filter(houndHasPrelimResult).length;
+    const confirmed = await showTrialConfirm({
+        title: 'Correct Preliminary Stake',
+        eyebrow: entry.callName || entry.registeredName || 'Hound',
+        message: `Move this hound from ${source.stake} to ${destinationStake}? All ${affected} score${affected === 1 ? '' : 's'} and outcomes in its current preliminary course will be cleared. The hound will get a new course in ${destinationStake}. You can then adjust courses and blanket colors before rescoring.`,
+        primaryText: 'Clear Scores and Move', secondaryText: 'Cancel',
+    });
+    if (!confirmed) return false;
+
+    const moved = (sourceCourse.hounds || []).find((hound) => hound.entryId === entryId);
+    const target = destinationGroup;
+    const targetId = target?.id || crypto.randomUUID();
+    const targetCourse = {
+        id: crypto.randomUUID(), number: Math.max(0, ...(target?.courses || []).map((course) => Number(course.number) || 0)) + 1,
+        hounds: [{ ...clearPrelimCourseScores({ hounds: [moved] }).hounds[0],
+            stake: destinationStake, runGroupBreed: destinationBreed, finalsStake: '',
+            blanketColor: 'Yellow', drawPosition: 1, manuallyMoved: true }],
+        manuallyAltered: true,
+    };
+    const groups = draw.groups.map((group) => {
+        if (group.id === source.id) return { ...group, manuallyAltered: true,
+            entryCount: Math.max(0, (group.entryCount || (group.courses || []).flatMap((course) => course.hounds || []).length) - 1),
+            courses: (group.courses || []).map((course) => {
+                if (course.id !== sourceCourse.id) return course;
+                const cleared = clearPrelimCourseScores(course);
+                return { ...cleared, hounds: cleared.hounds.filter((hound) => hound.entryId !== entryId) };
+            }).filter((course) => course.hounds.length) };
+        if (group.id === targetId) return { ...group, manuallyAltered: true,
+            entryCount: (group.entryCount || (group.courses || []).flatMap((course) => course.hounds || []).length) + 1,
+            courses: [...(group.courses || []), targetCourse] };
+        return group;
+    }).filter((group) => (group.courses || []).length || group.finalDraw);
+    if (!target) groups.push({ id: targetId, breed: destinationBreed, stake: destinationStake,
+        courses: [targetCourse], entryCount: 1, mixedStake: false, runoffs: [], runoffHistory: [], manuallyAltered: true });
+    trial.entries = trial.entries.map((item) => item.id === entryId ? { ...item, className: destinationStake } : item);
+    trial.preliminaryDraw = auditDrawChange({ ...draw, groups,
+        entriesFingerprint: entryDrawFingerprint(trial.entries) },
+        `Corrected ${entry.callName || entry.registeredName || 'hound'} from ${source.stake} to ${destinationStake}; cleared source-course preliminary scores.`);
+    trial.resultState = buildTrialResultState(trial);
+    upsertTrial(trial);
+    saveTrials();
+    showMessage(rollCallMessage, `Moved to ${destinationStake}. Review the draw, course and blanket colors, then re-enter preliminary scores and reprint sheets.`, 'success');
+    if (renderAfter) render();
+    return true;
+}
+
 function updatePreliminaryDrawBlanket(entryId, color) {
     const trial = readForm();
     const draw = trial.preliminaryDraw;
@@ -8211,6 +8317,12 @@ function updatePreliminaryDrawBlanket(entryId, color) {
         .find((group) => (group.courses || []).some((course) => (course.hounds || []).some((hound) => hound.entryId === entryId)));
     if (!sourceGroup) {
         showMessage(rollCallMessage, 'Could not find that hound in the draw.', 'warning');
+        render();
+        return;
+    }
+    const sourceCourse = (sourceGroup.courses || []).find((course) => (course.hounds || []).some((hound) => hound.entryId === entryId));
+    if ((sourceCourse?.hounds || []).some(houndHasPrelimResult)) {
+        showMessage(rollCallMessage, 'Clear this course’s preliminary scores before changing its blanket colors.', 'warning');
         render();
         return;
     }
@@ -8540,15 +8652,37 @@ function renderPreliminaryDraw(trial) {
                 const colorSelect = document.createElement('select');
                 colorSelect.className = 'draw-move-select';
                 colorSelect.disabled = !manualMode;
-                blanketColorsForCourseSize((course.hounds || []).length).forEach((blanketColor) => {
+                const currentBlanket = drawColorForType(hound, 'prelim');
+                const colorChoices = blanketColorsForCourseSize((course.hounds || []).length);
+                if (currentBlanket && !colorChoices.includes(currentBlanket)) colorChoices.push(currentBlanket);
+                colorChoices.forEach((blanketColor) => {
                     const option = document.createElement('option');
                     option.value = blanketColor;
                     option.textContent = blanketColor;
                     colorSelect.appendChild(option);
                 });
-                colorSelect.value = drawColorForType(hound, 'prelim') || blanketColorsForCourseSize((course.hounds || []).length)[0] || '';
+                colorSelect.value = currentBlanket || colorChoices[0] || '';
                 colorSelect.addEventListener('change', () => updatePreliminaryDrawBlanket(hound.entryId, colorSelect.value));
                 item.append(color, text, groupInput, moveSelect, colorSelect);
+                const entry = (trial.entries || []).find((row) => row.id === hound.entryId);
+                const correctionOptions = preliminaryStakeCorrectionOptions(trial, entry, group);
+                if (correctionOptions.length) {
+                    const correctStake = document.createElement('select');
+                    correctStake.className = 'draw-move-select';
+                    correctStake.dataset.help = 'Clears preliminary scores in this course and moves this hound to a new course in the selected stake.';
+                    const prompt = document.createElement('option');
+                    prompt.value = '';
+                    prompt.textContent = 'Correct stake...';
+                    correctStake.appendChild(prompt);
+                    correctionOptions.forEach((stake) => {
+                        const option = document.createElement('option');
+                        option.value = stake;
+                        option.textContent = stake;
+                        correctStake.appendChild(option);
+                    });
+                    correctStake.addEventListener('change', () => correctPreliminaryEntryStake(hound.entryId, correctStake.value));
+                    item.appendChild(correctStake);
+                }
                 list.appendChild(item);
             });
             courseBlock.appendChild(list);
@@ -9254,6 +9388,12 @@ function resultsGroupsWithCorrectedStakes(trial, sourceGroups) {
 }
 
 function renderMainResultsBook(trial) {
+    const fifthLabel = rulesForTrial(trial).placementLabels[4];
+    const placementOrder = document.getElementById('ribbonPlacementOrder');
+    if (placementOrder) {
+        placementOrder.querySelector('[value="nbqFirst"]').textContent = `${fifthLabel} - 1`;
+        placementOrder.querySelector('[value="firstFirst"]').textContent = `1 - ${fifthLabel}`;
+    }
     const container = document.getElementById('mainResultsBook');
     if (!container) {
         return;
@@ -9965,7 +10105,7 @@ function tieBreakPanel(group) {
         block.className = 'tie-break-group';
         const heading = document.createElement('p');
         heading.className = 'finals-status warning';
-        heading.textContent = `${tie.label} for combined score ${tie.combinedScore}`;
+        heading.textContent = `${displayTieLabel(tie.label)} for combined score ${tie.combinedScore}`;
         block.appendChild(heading);
 
         const actions = document.createElement('div');
@@ -12020,8 +12160,8 @@ function collectRunoffItems(trial) {
                 group,
                 tie,
                 repeatTie,
-                title: `${groupTitle(group)} ${tie.label}`,
-                subtitle: repeatTie ? `Tie remains after runoff score ${tie.combinedScore}. Draw another runoff.` : `Tie runoff for combined score ${tie.combinedScore}`,
+                title: `${groupTitle(group)} ${displayTieLabel(tie.label)}`,
+                subtitle: repeatTie ? `Tie remains after runoff score ${tie.combinedScore}. Draw another runoff.` : `${tie.rows.length}-hound tie runoff for combined score ${tie.combinedScore}`,
             });
         });
         resolvedTieBreakGroups(group, activeKeys).forEach((tie) => {
@@ -12033,7 +12173,7 @@ function collectRunoffItems(trial) {
                 groupId: group.id,
                 group,
                 tie,
-                title: `${groupTitle(group)} ${tie.label}`,
+                title: `${groupTitle(group)} ${displayTieLabel(tie.label)}`,
                 subtitle: `Runoff decision recorded for combined score ${tie.combinedScore}`,
                 resolved: true,
             });
@@ -12621,8 +12761,8 @@ function runoffPrintTrial(trial) {
             ? (item.group?.stake || runoff.stake || '')
             : (item.type === 'stakeOverall' ? (item.stake || runoff.stake || '') : '');
         const runoffText = item.type === 'tie'
-            ? (item.tie?.label || '')
-            : (item.type === 'combinedTieBob' ? (item.tie?.label || '') : (item.type === 'stakeOverall' ? 'Overall Stake' : ''));
+            ? displayTieLabel(item.tie?.label || '')
+            : (item.type === 'combinedTieBob' ? displayTieLabel(item.tie?.label || '') : (item.type === 'stakeOverall' ? 'Overall Stake' : ''));
         const phase = item.type === 'tie'
             ? 'runoff'
             : (item.type === 'combinedTieBob' || item.type === 'bobTie' || item.type === 'bob' ? 'bob' : 'runoff');
@@ -12644,7 +12784,7 @@ function runoffPrintTrial(trial) {
             judgeStake,
             flight: item.group?.flight || '',
             drawStake: judgeStake || (phase === 'bob' ? 'BOB' : 'Runoff'),
-            stake: item.type === 'tie' ? `${item.tie.label} Runoff` : (item.type === 'combinedTieBob' ? 'BOB + Tie' : (item.type === 'bobTie' ? 'BOB Tie' : (item.type === 'stakeOverall' ? ('Overall ' + item.stake) : 'BOB'))),
+            stake: item.type === 'tie' ? `${displayTieLabel(item.tie.label)} Runoff` : (item.type === 'combinedTieBob' ? 'BOB + Tie' : (item.type === 'bobTie' ? 'BOB Tie' : (item.type === 'stakeOverall' ? ('Overall ' + item.stake) : 'BOB'))),
             phase,
             runoffText,
             mixedStake: item.type !== 'tie' && item.type !== 'stakeOverall',
@@ -12655,7 +12795,7 @@ function runoffPrintTrial(trial) {
                     ...hound,
                     blanketColor: hound.tieBreakBlanketColor || hound.bobBlanketColor || '',
                     stake: item.type === 'tie'
-                        ? (item.tie.label || 'Runoff')
+                        ? (displayTieLabel(item.tie.label) || 'Runoff')
                         : (item.type === 'stakeOverall' ? ('Overall ' + item.stake) : (hound.isPlaceholder ? 'BOB winner write-in' : (hound.runoffRole === 'tie' ? (item.tie.label || 'Runoff') : 'BOB'))),
                 })),
             })),
@@ -12937,17 +13077,13 @@ function resolveTieRunoffDrawResults(runoff) {
     const placements = new Map();
     if (Number.isFinite(start) && Number.isFinite(end)) {
         if (activeRows.length === 1 && scored.length === 0) {
-            placements.set(activeRows[0].entryId, start <= 4 ? String(start) : (start === 5 ? 'NBQ' : ''));
+            placements.set(activeRows[0].entryId, placementNameForNumber(start));
             outcomeRows
                 .slice()
                 .sort((a, b) => compareTieBreakOutcomeRows({ hound: a }, { hound: b }))
                 .forEach((hound, index) => {
                     const placementNumber = start + index + 1;
-                    if (placementNumber <= 4) {
-                        placements.set(hound.entryId, String(placementNumber));
-                    } else if (placementNumber === 5) {
-                        placements.set(hound.entryId, 'NBQ');
-                    }
+                    placements.set(hound.entryId, placementNameForNumber(placementNumber));
                 });
         }
         let offset = 0;
@@ -12957,10 +13093,8 @@ function resolveTieRunoffDrawResults(runoff) {
             const place = start + offset;
             if (same.length > 1) {
                 same.forEach((row) => placements.set(row.entryId, placementTieLabel(place, Math.min(end, place + same.length - 1))));
-            } else if (place <= 4) {
-                placements.set(scored[offset].entryId, String(place));
-            } else if (place === 5) {
-                placements.set(scored[offset].entryId, 'NBQ');
+            } else {
+                placements.set(scored[offset].entryId, placementNameForNumber(place));
             }
             offset += same.length;
         }
@@ -13828,29 +13962,61 @@ function printRibbonReport() {
 
 function runoffRecordSheetSnapshots(trial) {
     const groups = ((trial.preliminaryDraw || {}).groups || []);
+    const finals = new Map(groups.flatMap((group) => ((group.finalDraw || {}).courses || [])
+        .flatMap((course) => (course.hounds || []).map((hound) => [hound.entryId, hound]))));
     const snapshots = new Map();
     groups.forEach((group) => {
+        // A legacy mixed finals-only group shares the original stakes' record sheets.
+        if (group.finalsOnly && group.mixedStake && !(group.courses || []).some((course) => (course.hounds || []).length)) return;
         const ids = new Set([...(group.courses || []), ...((group.finalDraw || {}).courses || [])].flatMap((course) => (course.hounds || []).map((hound) => hound.entryId)));
-        const bobRunoffs = (trial.bobRunoffs || []).filter((runoff) => (runoff.courses || []).some((course) => (course.hounds || []).some((hound) => ids.has(hound.entryId))));
-        if (!(group.runoffs || []).length && !(group.runoffHistory || []).length && !bobRunoffs.length) return;
-        snapshots.set(group.id, JSON.stringify({
-            group, bobRunoffs,
-            entries: (trial.entries || []).filter((entry) => ids.has(entry.id)),
-            awards: [...ids].map((id) => [id, (trial.resultState?.bobResultsByEntry || {})[id] || '']),
-        }));
+        const ties = [...ids].sort().flatMap((entryId) => {
+            const hound = finals.get(entryId);
+            if (!hound || !hound.tieBreakLabel || /tie/i.test(hound.placement || '')
+                || (!hasScoreValue(hound.tieBreakScore) && !hound.tieBreakOutcome)) return [];
+            return [{entryId, placement: hound.placement || '', score: hound.tieBreakScore || '',
+                outcome: hound.tieBreakOutcome || '', forfeitOrder: hound.tieBreakForfeitOrder || ''}];
+        });
+        const bob = (trial.bobRunoffs || []).flatMap((runoff) => {
+            if (runoff.purpose === 'stakeOverall') return [];
+            const hounds = (runoff.courses || []).flatMap((course) => course.hounds || []).filter((hound) => !hound.isPlaceholder);
+            const outcome = (hound) => hound.bobOutcome || hound.tieBreakOutcome;
+            const score = (hound) => hound.bobScore || (hound.runoffRole === 'tie' ? hound.tieBreakScore : '');
+            const complete = hounds.length > 0 && (hounds.every((hound) => hasScoreValue(score(hound)) || outcome(hound))
+                || (hounds.filter((hound) => !outcome(hound)).length === 1 && hounds.some(outcome)));
+            const winners = hounds.filter((hound) => hound.bobResult === 'BOB'
+                || ((trial.resultState || {}).bobResultsByEntry || {})[hound.entryId] === 'BOB').map((hound) => hound.entryId).sort();
+            if (!complete || !winners.length) return [];
+            return hounds.filter((hound) => ids.has(hound.entryId)).map((hound) => ({
+                entryId: hound.entryId, winners, score: score(hound) || '', outcome: outcome(hound) || '',
+                forfeitOrder: hound.bobForfeitOrder || hound.tieBreakForfeitOrder || '',
+            }));
+        }).sort((a, b) => String(a.entryId).localeCompare(String(b.entryId)));
+        if (ties.length || bob.length) snapshots.set(group.id, JSON.stringify({ties, bob}));
     });
     return snapshots;
 }
 
 function updatedRunoffRecordGroupIds(trial) {
     const printed = trial.printStatusFingerprints?.runoffRecordSheets || {};
-    return [...runoffRecordSheetSnapshots(trial)].filter(([id, signature]) => printed[id] !== signature).map(([id]) => id);
+    return [...runoffRecordSheetSnapshots(trial)].filter(([id, signature]) => {
+        let previous = printed[id];
+        try {
+            const legacy = JSON.parse(previous);
+            if (legacy.group) {
+                previous = runoffRecordSheetSnapshots({
+                    preliminaryDraw: {groups: [legacy.group]}, bobRunoffs: legacy.bobRunoffs || [],
+                    resultState: {bobResultsByEntry: Object.fromEntries(legacy.awards || [])},
+                }).get(id);
+            }
+        } catch { /* A missing or older fingerprint has no matching printed result. */ }
+        return previous !== signature;
+    }).map(([id]) => id);
 }
 
 async function printUpdatedRunoffRecordSheets() {
     const groupIds = updatedRunoffRecordGroupIds(readForm());
     if (!groupIds.length) {
-        showMessage(runoffMessage, 'No updated tie or BOB record sheets to print since the last record-sheet PDF was created.', 'warning');
+        showMessage(runoffMessage, 'No newly resolved tie or BOB record sheets to print since the last record-sheet PDF was created.', 'warning');
         return;
     }
     await printAsfaRecordSheet({ groupIds, messageElement: runoffMessage });
@@ -14703,9 +14869,8 @@ function renderRibbonReportPrint(trial, groups, placementOrder = 'nbqFirst') {
     document.getElementById('scoreReportPrint')?.classList.add('ribbon-report-print');
     container.innerHTML = '';
 
-    const placementColumns = placementOrder === 'firstFirst'
-        ? ['1', '2', '3', '4', 'NBQ']
-        : ['NBQ', '4', '3', '2', '1'];
+    const labels = [...rulesForTrial(trial).placementLabels];
+    const placementColumns = placementOrder === 'firstFirst' ? labels : labels.reverse();
 
     ribbonBreedBlocks(trial, groups).forEach((breedBlock) => {
         const block = document.createElement('div');
@@ -14722,7 +14887,7 @@ function renderRibbonReportPrint(trial, groups, placementOrder = 'nbqFirst') {
         table.innerHTML += `<thead><tr><th class="ribbon-stake-column">Stake</th>${placementColumns.map((column) => `<th class="${ribbonAwardClass(column)}">${ribbonAwardLabel(column)}</th>`).join('')}<th class="ribbon-bob-column">BOB</th></tr></thead>`;
         const tbody = document.createElement('tbody');
         breedBlock.groups.forEach((group) => {
-            const placements = ribbonPlacementsForGroup(group);
+            const placements = ribbonPlacementsForGroup(group, trial);
             const bob = ribbonBobForGroup(trial, group);
             const tr = document.createElement('tr');
             tr.appendChild(ribbonCell(group.stake || groupTitle(group), 'ribbon-stake-cell'));
@@ -14762,13 +14927,14 @@ function ribbonAwardLabel(value) {
 }
 
 function placementSuffix(value) {
-    return { 1: 'st', 2: 'nd', 3: 'rd', 4: 'th' }[String(value)] || '';
+    return { 1: 'st', 2: 'nd', 3: 'rd', 4: 'th', 5: 'th' }[String(value)] || '';
 }
 
 function ribbonAwardClass(value) {
     const normalized = String(value || '').toUpperCase();
     return {
         NBQ: 'ribbon-nbq',
+        5: 'ribbon-fifth',
         4: 'ribbon-fourth',
         3: 'ribbon-third',
         2: 'ribbon-second',
@@ -14866,19 +15032,15 @@ function ribbonBreedBlocks(trial, groups) {
     return [...blocks.values()];
 }
 
-function ribbonPlacementsForGroup(group) {
-    const placements = { NBQ: '', 4: '', 3: '', 2: '', 1: '' };
+function ribbonPlacementsForGroup(group, trial = null) {
+    const profile = rulesForTrial(trial);
+    const placements = Object.fromEntries(profile.placementLabels.map((label) => [label, '']));
     finalsRowsForGroup(group).forEach((row) => {
         const placement = String(row.hound.placement || '').toUpperCase();
         const name = ribbonHoundName(row.hound);
-        if (placement === 'NBQ') {
-            placements.NBQ = appendRibbonName(placements.NBQ, name);
-        }
-        ['4', '3', '2', '1'].forEach((key) => {
-            if (placement === key) {
-                placements[key] = appendRibbonName(placements[key], name);
-            }
-        });
+        const number = associationRules.placementNumber(placement, profile.association);
+        const key = associationRules.placementName(number, profile.association);
+        if (key) placements[key] = appendRibbonName(placements[key], name);
     });
     return placements;
 }
@@ -16057,6 +16219,13 @@ function nextTieBreakForfeitOrder(trial, groupId, tieLabel) {
 
 function placementNameForNumber(value) {
     return associationRules.placementName(value, currentAssociation());
+}
+
+function displayTieLabel(value) {
+    return String(value || '').replace(/\b(?:\d+|NBQ)(?:-(?:\d+|NBQ)){2,}/gi, (range) => {
+        const parts = range.split('-');
+        return `${parts[0]}-${parts[parts.length - 1]}`;
+    });
 }
 
 function placementTieLabel(start, end) {
@@ -21707,7 +21876,7 @@ async function addTrialEntry() {
         };
     }
 
-    const currentTrial = readForm();
+    let currentTrial = readForm();
     const problem = validateTrialBasics(currentTrial);
     if (problem && !editingEntryId) {
         stopEntrySave('trial-validation', problem);
@@ -21717,6 +21886,19 @@ async function addTrialEntry() {
     if (eligibilityProblem) {
         stopEntrySave('entry-eligibility', eligibilityProblem);
         return;
+    }
+
+    if (editingEntryId) {
+        const drawnGroup = (currentTrial.preliminaryDraw?.groups || []).find((group) =>
+            (group.courses || []).some((course) => (course.hounds || []).some((drawnHound) => drawnHound.entryId === editingEntryId)));
+        if (drawnGroup && clean(drawnGroup.stake) !== clean(className)) {
+            const corrected = await correctPreliminaryEntryStake(editingEntryId, className, { renderAfter: false });
+            if (!corrected) {
+                stopEntrySave('draw-stake-correction-cancelled', 'Entry stake was not changed. Review the draw correction message.');
+                return;
+            }
+            currentTrial = readForm();
+        }
     }
 
     upsertTrial(currentTrial);
@@ -24480,6 +24662,11 @@ function updateEntryDocumentNote(entry) {
 function removeTrialEntry(entryId) {
     const trial = getSelectedTrial();
     if (!trial) {
+        return;
+    }
+
+    if (preliminaryDrawContainsEntry(trial, entryId) || entryHasDownstreamDraw(trial, entryId)) {
+        showMessage(entryMessage, 'This entry is already in a draw. Edit the entry to correct its stake, or update roll call to scratch the hound. Drawn entries cannot be deleted because their scores and results would lose their entry link.', 'warning');
         return;
     }
 
