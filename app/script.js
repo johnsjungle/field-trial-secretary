@@ -12280,8 +12280,15 @@ function resolvedTieBreakGroups(group, activeKeys = new Set()) {
 
 function combinedTieBobRunoffItems(trial, groups, tieItems) {
     const byBreed = bobStakeCandidatesByBreed(groups, trial);
+    const firstPlaceTiesByBreed = new Map();
+    tieItems.filter((item) => isFirstPlaceTie(item.tie)).forEach((item) => {
+        const breedKey = clean(item.group.breed || 'Unknown');
+        firstPlaceTiesByBreed.set(breedKey, (firstPlaceTiesByBreed.get(breedKey) || 0) + 1);
+    });
     return tieItems
-        .filter((item) => isFirstPlaceTie(item.tie) && !item.group.splitStake)
+        .filter((item) => isFirstPlaceTie(item.tie)
+            && !item.group.splitStake
+            && firstPlaceTiesByBreed.get(clean(item.group.breed || 'Unknown')) === 1)
         .map((tieItem) => {
             const breed = tieItem.group.breed || 'Unknown';
             const stakeCandidates = byBreed.get(clean(breed)) || [];
@@ -12322,10 +12329,36 @@ function combinedTieBobRunoffItems(trial, groups, tieItems) {
         .filter(Boolean);
 }
 
+function obsoleteCombinedTieBobRunoffs(trial, groups) {
+    const firstPlaceTiesByBreed = new Map();
+    groups.forEach((group) => {
+        const breedKey = clean(group.breed || 'Unknown');
+        const count = tieBreakGroups(group).filter(isFirstPlaceTie).length;
+        firstPlaceTiesByBreed.set(breedKey, (firstPlaceTiesByBreed.get(breedKey) || 0) + count);
+    });
+    return (trial.bobRunoffs || []).filter((runoff) => (
+        String(runoff.key || '').startsWith('combined:')
+        && (firstPlaceTiesByBreed.get(clean(runoff.breed || 'Unknown')) || 0) > 1
+    ));
+}
+
+function runoffHasRecordedScoresOrOutcomes(runoff) {
+    return runoffRows(runoff).some(({ hound }) => (
+        ['tieBreakJudge1Score', 'tieBreakJudge2Score', 'tieBreakScore', 'bobJudge1Score', 'bobJudge2Score', 'bobScore']
+            .some((key) => hasScoreValue(hound[key]))
+        || hound.tieBreakOutcome || hound.bobOutcome || hound.tieBreakResolvedPlacement || hound.bobResult || hound.bobWinner
+    ));
+}
+
 function existingCombinedTieBobRunoffItems(trial, groups, activeCombinedItems = []) {
     const activeIds = new Set(activeCombinedItems.map((item) => item.id));
+    const obsoleteKeys = new Set(obsoleteCombinedTieBobRunoffs(trial, groups)
+        .filter((runoff) => !runoffHasRecordedScoresOrOutcomes(runoff))
+        .map((runoff) => runoff.key));
     return (trial.bobRunoffs || [])
-        .filter((runoff) => String(runoff.key || '').startsWith('combined:') && !activeIds.has(runoff.key))
+        .filter((runoff) => String(runoff.key || '').startsWith('combined:')
+            && !activeIds.has(runoff.key)
+            && !obsoleteKeys.has(runoff.key))
         .map((runoff) => {
             const hounds = runoffRows(runoff).map((row) => row.hound);
             const tieHounds = hounds.filter((hound) => hound.runoffRole === 'tie' || (hound.tieBreakLabel && hound.tieBreakLabel !== 'BOB'));
@@ -13392,14 +13425,20 @@ async function confirmRunoffReplacement(trial, items) {
 }
 async function redrawAllRunoffs() {
     const trial = readForm();
+    const obsolete = obsoleteCombinedTieBobRunoffs(trial, ((trial.preliminaryDraw || {}).groups || []));
+    if (obsolete.some(runoffHasRecordedScoresOrOutcomes)) {
+        showMessage(runoffMessage, 'An older combined tie/BOB draw has recorded results. Review and reset the affected placements before redrawing; the results were not changed.', 'warning');
+        return;
+    }
     const items = collectRunoffItems(trial);
     if (items.length === 0) {
         showMessage(runoffMessage, 'No runoffs or BOB runs are ready to draw.', 'warning');
         return;
     }
 
-    const replacing = items.some(item => runoffItemAlreadyDrawn(trial, item));
-    if (!await confirmRunoffReplacement(trial, items)) return;
+    const obsoleteItems = obsolete.map((runoff) => ({ id: runoff.key, type: 'combinedTieBob' }));
+    const replacing = [...items, ...obsoleteItems].some(item => runoffItemAlreadyDrawn(trial, item));
+    if (!await confirmRunoffReplacement(trial, [...items, ...obsoleteItems])) return;
 
     const tieItems = items.filter((item) => item.type === 'tie');
     const bobItems = items.filter((item) => item.type === 'bob' || item.type === 'combinedTieBob' || item.type === 'bobTie' || item.type === 'stakeOverall');
@@ -13410,7 +13449,7 @@ async function redrawAllRunoffs() {
     const replaceBobKeys = new Set(bobItems.flatMap((item) => [
         item.id,
         item.type === 'combinedTieBob' ? `bob:${clean(item.breed)}` : '',
-    ].filter(Boolean)));
+    ].filter(Boolean)).concat(obsolete.map((runoff) => runoff.key)));
 
     trial.preliminaryDraw = {
         ...trial.preliminaryDraw,
@@ -13441,8 +13480,16 @@ async function redrawAllRunoffs() {
     return true;
 }
 
-function drawRunoffsForBreed(breed) {
+async function drawRunoffsForBreed(breed) {
     const trial = readForm();
+    const obsolete = obsoleteCombinedTieBobRunoffs(trial, ((trial.preliminaryDraw || {}).groups || []))
+        .filter((runoff) => clean(runoff.breed) === clean(breed));
+    if (obsolete.some(runoffHasRecordedScoresOrOutcomes)) {
+        showMessage(runoffMessage, 'An older combined tie/BOB draw has recorded results. Review and reset the affected placements before redrawing; the results were not changed.', 'warning');
+        return -1;
+    }
+    if (obsolete.length && !await confirmRunoffReplacement(trial,
+        obsolete.map((runoff) => ({ id: runoff.key, type: 'combinedTieBob' })))) return -1;
     const allItems = collectRunoffItems(trial);
     const items = allItems.filter((item) => clean(normalizeBreedCode(item.breed || item.group?.breed || '')) === clean(normalizeBreedCode(breed)) && !runoffItemAlreadyDrawn(trial, item));
     if (items.length === 0) {
@@ -13458,7 +13505,7 @@ function drawRunoffsForBreed(breed) {
     const replaceBobKeys = new Set(bobItems.flatMap((item) => [
         item.id,
         item.type === 'combinedTieBob' ? `bob:${clean(item.breed)}` : '',
-    ].filter(Boolean)));
+    ].filter(Boolean)).concat(obsolete.map((runoff) => runoff.key)));
 
     trial.preliminaryDraw = {
         ...trial.preliminaryDraw,
@@ -15914,7 +15961,11 @@ function promptAfterFinalBreedComplete(breed) {
             render();
             return;
         }
-        const drawnCount = drawRunoffsForBreed(breed);
+        const drawnCount = await drawRunoffsForBreed(breed);
+        if (drawnCount < 0) {
+            render();
+            return;
+        }
         showTrialActionModal({
             title: 'Breed Sheet Ready',
             eyebrow: breedLabel(breed),

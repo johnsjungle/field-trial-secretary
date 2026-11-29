@@ -1877,7 +1877,7 @@ def generate_draw_sheet_pdf(trial: dict, layout: dict | None = None, copies: int
                 for _ in range(copies_on_page):
                     page_courses.extend(field_courses)
                     page_courses.extend([None] * (7 - len(field_courses)))
-                page = fresh_template_page(template_path)
+                page = writer.add_page(fresh_template_page(template_path))
                 overlay = PdfReader(io.BytesIO(build_draw_overlay(
                     trial,
                     association,
@@ -1888,13 +1888,12 @@ def generate_draw_sheet_pdf(trial: dict, layout: dict | None = None, copies: int
                     True,
                 ))).pages[0]
                 page.merge_page(overlay)
-                writer.add_page(page)
             continue
 
         for _copy_index in range(copy_count):
             for page_start in range(0, len(field_courses), page_capacity):
                 page_courses = field_courses[page_start:page_start + page_capacity]
-                page = fresh_template_page(template_path)
+                page = writer.add_page(fresh_template_page(template_path))
                 overlay = PdfReader(io.BytesIO(build_draw_overlay(
                     trial,
                     association,
@@ -1905,7 +1904,6 @@ def generate_draw_sheet_pdf(trial: dict, layout: dict | None = None, copies: int
                     False,
                 ))).pages[0]
                 page.merge_page(overlay)
-                writer.add_page(page)
 
     output = io.BytesIO()
     writer.write(output)
@@ -5796,7 +5794,8 @@ def draw_optional_money(pdf: canvas.Canvas, value: object, x: float, y: float) -
 
 def fresh_template_page(template_path: Path):
     reader = PdfReader(str(template_path))
-    page = copy.deepcopy(reader.pages[0])
+    writer = PdfWriter()
+    page = writer.add_page(reader.pages[0])
     page.transfer_rotation_to_content()
     return page
 

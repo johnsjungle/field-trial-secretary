@@ -37,6 +37,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install supported PDF library
+        run: python -m pip install "pypdf>=5,<7"
+
       - name: Build clean public package
         shell: pwsh
         run: .\build_portable_package.ps1 -Clean -PublicRelease
@@ -64,6 +67,26 @@ jobs:
             if ($status.databaseReady) { throw "Fresh package created a database before the user chose one." }
             Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8878/api/database-create' -ContentType 'application/json' -Body '{}' | Out-Null
             if (-not (Test-Path -LiteralPath $database)) { throw "First-run database creation failed." }
+            $drawPayload = @{
+              trial = @{
+                association = 'ASFA'
+                trialName = 'Installer smoke test'
+                preliminaryDraw = @{
+                  groups = @(@{
+                    breed = 'WH'
+                    stake = 'Open'
+                    courses = @(@{
+                      number = 1
+                      hounds = @(@{ entryId = 'smoke-hound'; drawPosition = 1; callName = 'Smoke Hound'; blanketColor = 'Yellow' })
+                    })
+                  })
+                }
+              }
+              copies = 1
+            } | ConvertTo-Json -Depth 10 -Compress
+            $drawPdf = Join-Path $env:RUNNER_TEMP 'draw-sheet-smoke.pdf'
+            Invoke-WebRequest -Method Post -Uri 'http://127.0.0.1:8878/api/draw-sheet' -ContentType 'application/json' -Body $drawPayload -OutFile $drawPdf
+            if ([System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($drawPdf), 0, 5) -ne '%PDF-') { throw "Packaged draw sheet is not a PDF." }
             $env:FTS_DATABASE_CHECK = $database
             $trialCount = python -c 'import json,os,sqlite3; c=sqlite3.connect(os.environ["FTS_DATABASE_CHECK"]); r=c.execute("select state_json from app_state where key=?", ("current",)).fetchone(); print(len(json.loads(r[0])["data"]["trials"])); c.close()'
             if ([int]$trialCount -ne 0) { throw "New database contains trial data." }
