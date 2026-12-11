@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "0.5.13",
+      "date": "2026-12-10",
+      "channel": "stable",
+      "status": "pending",
+      "summary": "Adds editable Jotform email field mapping, form-body trial dates, correct AKC Specials and JC/QC routing, and stake validation before import.",
+      "releaseUrl": "",
+      "downloads": {},
+      "readmeUrl": "",
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_0.5.13.md"
+    },
+    {
       "version": "0.5.12",
       "date": "2026-11-29",
       "channel": "stable",

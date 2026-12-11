@@ -1048,7 +1048,7 @@ const entryImportFieldDefinitions = [
     { key: 'callName', label: 'Call Name', aliases: ['call name', 'dog call name', 'hound call name'] },
     { key: 'registeredName', label: 'Registered Name', aliases: ['registered name', 'full name of dog', 'dog registered name', 'hound registered name'] },
     { key: 'breed', label: 'Breed', aliases: ['breed', 'dog breed', 'hound breed'] },
-    { key: 'className', label: 'Stake/Class', aliases: ['stake', 'class', 'primary stake', 'sighthound stakes', 'lci stakes', 'stake/class'] },
+    { key: 'className', label: 'Stake/Class', aliases: ['stake', 'class', 'primary stake', 'akc stakes', 'sighthound stakes', 'lci stakes', 'stake/class'] },
     { key: 'registrationNumber', label: 'Registration Number', aliases: ['registration number', 'registration #', 'registration', 'reg #', 'akc number', 'asfa number'] },
     { key: 'registry', label: 'Registry', aliases: ['registry', 'agency', 'registration agency'] },
     { key: 'registrationType', label: 'Registration Type', aliases: ['registration type', 'reg type'] },
@@ -1066,7 +1066,7 @@ const entryImportFieldDefinitions = [
     { key: 'breeder', label: 'Breeder', aliases: ['breeder'] },
     { key: 'sire', label: 'Sire', aliases: ['sire'] },
     { key: 'dam', label: 'Dam', aliases: ['dam'] },
-    { key: 'trialDates', label: 'Entry Dates', aliases: ['date', 'trial date', 'trial day', 'entry date', 'dates'] },
+    { key: 'trialDates', label: 'Entry Dates', aliases: ['date', 'trial date', 'trial day', 'entry date', 'entry dates', 'dates'] },
     { key: 'submissionDate', label: 'Submission Date/Time', aliases: ['timestamp', 'submitted at', 'submission date', 'submission time'] },
     { key: 'firstTime', label: 'First-Time Entry', aliases: ['first time', 'first-time entry', 'first time entry'] },
     { key: 'firstAsfaTrial', label: 'First ASFA Trial', aliases: ['first asfa trial'] },
@@ -22670,6 +22670,13 @@ function renderJotformImportPreview() {
             notes.push('No trial matches the entry date(s).');
         } else if (destinations.length) {
             notes.push(`To: ${destinations.map((trial) => [trial.trialName || 'Untitled trial', trial.startsOn].filter(Boolean).join(' | ')).join('; ')}`);
+            destinations.forEach((trial) => {
+                const problem = importStakeProblem(item, trial);
+                if (problem) {
+                    row.classList.add('import-row-review');
+                    notes.push(problem);
+                }
+            });
         }
         if (item.imported) {
             notes.push('Imported.');
@@ -22988,6 +22995,11 @@ async function previewJotformImportCore() {
         await previewMappedEntryImport(text, files, csvFiles, textLooksCsv);
         return;
     }
+    const emailFiles = files.filter((file) => /\.eml$/i.test(file.name));
+    if (emailFiles.length || (text.trim() && /(?:Forwarded message|\bAKC Stakes\b|\bSighthound Stakes\b)/i.test(text))) {
+        await previewMappedEmailImport(text, files, emailFiles);
+        return;
+    }
 
     currentImportHeaders = [];
     currentImportRows = [];
@@ -23038,6 +23050,31 @@ async function previewJotformImportCore() {
             : 'No recognizable Jotform entries were found. Paste the email body with labels like Call Name, Registered Name, Breed, Registration, Stake, and Owner.',
         stagedJotformEntries.length ? 'success' : 'warning'
     );
+}
+
+async function previewMappedEmailImport(text, files, emailFiles) {
+    const rows = [];
+    if (text.trim()) {
+        splitJotformBlocks(text.trim()).forEach((block) => rows.push(jotformEmailMappingRow(block, 'Pasted email text')));
+    }
+    const emailBodies = await Promise.all(emailFiles.map(async (file) => ({ file, body: await readImportSourceFile(file) })));
+    emailBodies.forEach(({ file, body }) => {
+        splitJotformBlocks(body).forEach((block) => rows.push(jotformEmailMappingRow(block, file.name)));
+    });
+    assignSupportingFilesToImportItems(rows, files, {
+        indexesKey: '__sourceFileIndexes',
+        attachmentNamesKey: '__attachmentNames',
+    });
+    currentImportRows = rows;
+    currentImportHeaders = uniqueNames(rows.flatMap((row) => Object.keys(row).filter((key) => !key.startsWith('__'))));
+    const templateId = document.getElementById('entryImportTemplateSelect')?.value || '';
+    const template = entryImportTemplates.find((item) => item.id === templateId);
+    currentImportMapping = template
+        ? { ...inferEntryImportMapping(currentImportHeaders), ...(template.mapping || {}) }
+        : inferEntryImportMapping(currentImportHeaders);
+    renderEntryImportMapping();
+    applyEntryImportMapping();
+    setEntryImportMappingExpanded(true);
 }
 
 async function previewMappedEntryImport(text, files, csvFiles, textLooksCsv) {
@@ -23231,7 +23268,7 @@ function normalizeMappedImportRow(row) {
         dismissedLastSix: parseYesNo(pick('dismissedLastSix')),
         documents: mappedDocuments,
         documentUrls,
-        importSource: 'Mapped CSV import',
+        importSource: row.__sourceKind === 'email' ? 'Jotform email' : 'Mapped CSV import',
         sourceName: row.__sourceName || 'CSV row',
         sourceFileIndexes,
         attachmentNames: Array.isArray(row.__attachmentNames)
@@ -23555,17 +23592,21 @@ function splitJotformBlocks(text) {
 }
 
 function parseJotformBlock(block) {
+    return normalizeJotformPairs(extractJotformPairs(block), block);
+}
+
+function extractJotformPairs(block) {
     const lines = block.split('\n').map((line) => line.trim()).filter(Boolean);
     const pairs = [];
     lines.forEach((line, index) => {
-        const colon = line.match(/^([^:]{2,90})\s*:\s*(.+)$/);
-        if (colon) {
-            pairs.push({ label: colon[1], value: colon[2] });
-            return;
-        }
         const inlinePair = extractInlineJotformPair(line);
         if (inlinePair) {
             pairs.push(inlinePair);
+            return;
+        }
+        const colon = line.match(/^([^:]{2,90})\s*:\s*(.+)$/);
+        if (colon) {
+            pairs.push({ label: colon[1], value: colon[2] });
             return;
         }
         if (isKnownJotformLabel(line) && lines[index + 1]) {
@@ -23577,7 +23618,25 @@ function parseJotformBlock(block) {
             previous.value = `${previous.value} ${line}`.trim();
         }
     });
-    return normalizeJotformPairs(pairs, block);
+    return pairs;
+}
+
+function jotformEmailMappingRow(block, sourceName) {
+    const row = { __sourceName: sourceName, __sourceKind: 'email', __sourceFileIndexes: [], __attachmentNames: [] };
+    extractJotformPairs(block).forEach(({ label, value }) => {
+        if (/^(?:from|to|subject)$/i.test(label)) {
+            return;
+        }
+        if (/^date$/i.test(label) && /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s/i.test(value)) {
+            return;
+        }
+        row[label] = value;
+    });
+    const formDates = jotformEventDatesFromHeading(block);
+    if (formDates && !row['Trial Date'] && !row['Entry Date'] && !row.Date) {
+        row['Trial Date'] = formDates;
+    }
+    return row;
 }
 
 function shouldAppendJotformContinuation(label, line) {
@@ -23605,6 +23664,7 @@ function extractInlineJotformPair(line) {
         'Actual Owner (s)',
         'Registration Number',
         'Registration Type',
+        'AKC Stakes',
         'Sighthound Stakes',
         'LCI Stakes',
         'Full Name of Dog',
@@ -23631,7 +23691,7 @@ function extractInlineJotformPair(line) {
 }
 
 function isKnownJotformLabel(label) {
-    return /^date\b|date of birth|dob\b|call name|registered name|full name of dog|breed|registration|reg #|stake|lci stakes|class|owner|actual owner|handler|address|city|state|zip|postal|country|phone|email|sex\b|sire\b|dam\b|breeder\b|signature|first[- ]time|certificate|attachment|document|entry number/i.test(label);
+    return /^date\b|date of birth|dob\b|call name|registered name|full name of dog|breed|registration|reg #|stake|akc stakes|lci stakes|class|owner|actual owner|handler|address|city|state|zip|postal|country|phone|email|sex\b|sire\b|dam\b|breeder\b|signature|first[- ]time|certificate|attachment|document|entry number/i.test(label);
 }
 
 function normalizeJotformPairs(pairs, raw) {
@@ -23653,10 +23713,11 @@ function normalizeJotformPairs(pairs, raw) {
     const documents = pairs
         .filter((pair) => /attachment|document|file|certificate|registration proof|coursing cert/i.test(pair.label))
         .flatMap((pair) => String(pair.value || '').split(/[,;]+/).map((item) => item.trim()).filter(Boolean));
-    const exactTrialDates = pairs.filter((pair) => /^date$/i.test(String(pair.label || '').trim()));
+    const exactTrialDates = pairs.filter((pair) => /^date$/i.test(String(pair.label || '').trim())
+        && !/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s/i.test(String(pair.value || '').trim()));
     const trialDates = exactTrialDates.length
         ? String(exactTrialDates[exactTrialDates.length - 1].value || '').trim()
-        : value(/trial\s*date/i, /entry\s*date/i);
+        : (value(/trial\s*date/i, /entry\s*date/i) || jotformEventDatesFromHeading(raw));
     const rawBreed = value(/^breed$/i, /hound\s*breed/i, /dog\s*breed/i);
     const rawClassName = value(/sighthound\s*stakes/i, /lci\s*stakes/i, /stake/i, /^class$/i, /stake\s*\/\s*class/i);
     const lciParts = normalizeImportedLciParts(rawBreed, rawClassName);
@@ -23698,6 +23759,17 @@ function normalizeJotformPairs(pairs, raw) {
         importSource: 'Jotform email',
         raw,
     };
+}
+
+function jotformEventDatesFromHeading(raw) {
+    const lines = String(raw || '').split(/\r?\n/).map((line) => line.trim());
+    for (let index = 0; index < lines.length; index += 1) {
+        const heading = lines[index].match(/^\*?\s*((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}\s*(?:&|and|[-–])\s*\d{1,2},?\s+\d{4})\b/i);
+        if (heading && lines.slice(index + 1, index + 5).some((line) => /^(?:Breed|AKC Stakes|Sighthound Stakes|LCI Stakes)\b/i.test(line))) {
+            return heading[1].trim();
+        }
+    }
+    return '';
 }
 
 function normalizeImportedDateOfBirth(value) {
@@ -24011,6 +24083,8 @@ function normalizeImportedClass(value) {
     const aliases = {
         FCH: 'Field Champion',
         FC: 'Field Champion',
+        SPECIAL: 'Specials',
+        SPECIALS: 'Specials',
         VET: 'Veteran',
         EXC: 'Excellent',
         PROV: 'Provisional',
@@ -24318,6 +24392,17 @@ function importDestinationTrials(entry, fallbackTargetId) {
     return availableTrials.filter((trial) => dates.some((date) => trialIncludesDate(trial, date)));
 }
 
+function importStakeProblem(item, trial) {
+    const profile = rulesForTrial(trial);
+    const stake = clean(item.className);
+    const isAkcTest = profile.association === 'AKC' && ['JC', 'QC'].includes(stake);
+    const isLci = profile.lciAllowed && isLciEntryData(item.breed, item.className);
+    const allowed = isAkcTest
+        || profile.regularStakes.some((name) => clean(name) === stake)
+        || (isLci && [...lciStakes, ...lciClassOptions].some((name) => clean(name) === stake));
+    return allowed ? '' : `${item.className || 'Missing stake'} is not a stake in ${trial.trialName || 'this trial'} (${profile.association}).`;
+}
+
 async function importStagedJotformEntries() {
     const importButton = document.getElementById('importJotformEntriesButton');
     const originalButtonText = importButton?.textContent || 'Import Previewed Entries';
@@ -24348,6 +24433,16 @@ async function importStagedJotformEntries() {
     if (unmatchedDates.length > 0) {
         const names = unmatchedDates.map((item) => item.callName || item.registeredName || item.sourceName || 'Unknown hound').join(', ');
         showMessage(entryImportMessageElement(), `No configured trial matches the entry date(s) for: ${names}. Correct the dates in the preview or choose the intended target and clear the date field.`, 'warning');
+        return;
+    }
+    const invalidStakes = selected.flatMap((item) => importDestinationTrials(item, target.id)
+        .map((trial) => ({ item, problem: importStakeProblem(item, trial) }))
+        .filter(({ problem }) => problem));
+    if (invalidStakes.length > 0) {
+        const details = invalidStakes.slice(0, 5)
+            .map(({ item, problem }) => `${item.callName || item.registeredName || 'Unknown hound'}: ${problem}`)
+            .join(' ');
+        showMessage(entryImportMessageElement(), `Import stopped. Correct the stake/class in the preview for ${invalidStakes.length} entry destination${invalidStakes.length === 1 ? '' : 's'}. ${details}`, 'warning');
         return;
     }
 
@@ -24398,7 +24493,29 @@ async function importStagedJotformEntries() {
                 return trial;
             }
             let entries = Array.isArray(trial.entries) ? [...trial.entries] : [];
+            let akcTests = Array.isArray(trial.akcTests) ? [...trial.akcTests] : [];
             entriesForTrial.forEach(({ hound, entry }) => {
+                const testType = String(entry.className || '').trim().toUpperCase();
+                if (['JC', 'QC'].includes(testType) && rulesForTrial(trial).association === 'AKC') {
+                    const duplicateTest = akcTests.some((record) => record.testType === testType
+                        && (record.houndId === hound.id
+                            || (record.registrationNumber && record.registrationNumber === entry.registrationNumber)));
+                    if (duplicateTest) {
+                        skipped += 1;
+                        return;
+                    }
+                    akcTests.push(window.AkcTests.normalize({
+                        ...window.AkcTests.houndSnapshot(entry),
+                        id: crypto.randomUUID(),
+                        testType,
+                        result: 'pending',
+                        runOrder: akcTests.length + 1,
+                        createdAt: new Date().toISOString(),
+                    }));
+                    addedEntries += 1;
+                    targetNames.add(trial.trialName || 'Untitled trial');
+                    return;
+                }
                 const duplicate = entries.find((row) => isSameEntry(row, hound, {
                     number: entry.registrationNumber,
                     registry: entry.registry,
@@ -24418,6 +24535,7 @@ async function importStagedJotformEntries() {
             return refreshRunPlanFromPremiumIfLoaded({
                 ...trial,
                 entries,
+                akcTests,
                 updatedAt: new Date().toISOString(),
             });
         });

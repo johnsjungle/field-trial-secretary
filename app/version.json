@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "0.5.12",
-  "releaseDate": "2026-11-29",
+  "version": "0.5.13",
+  "releaseDate": "2026-12-10",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v0.5.12",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v0.5.13",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Fixes draw-sheet printing in the Windows package and keeps separate first-place stake ties out of duplicate tie-plus-BOB courses."
+  "notes": "Adds editable field mapping for Jotform emails, reads trial dates from the form body, routes JC/QC to AKC tests, and blocks imports into invalid stakes."
 }
