@@ -4,6 +4,15 @@ from unittest.mock import patch
 import update_manager as u
 
 class UpdateTests(unittest.TestCase):
+    def test_date_version_follows_previous_release(self):
+        self.assertGreater(u.version_tuple('2026.12.13'), u.version_tuple('0.5.14'))
+        url = u.RELEASE_PREFIX + 'v2026.12.13/HALO-2026.12.13-x86_64.AppImage'
+        index = {'schemaVersion': 1, 'versions': [{
+            'version': '2026.12.13', 'status': 'available',
+            'updates': {'linuxAppImage': {'url': url, 'sha256': 'c' * 64}},
+        }]}
+        self.assertEqual(u.select_update(index, '2026.12.13', '0.5.14', 'linuxAppImage'), (url, 'c' * 64))
+
     def test_selection(self):
         url=u.RELEASE_PREFIX+'v0.4.0/package.zip'
         index={'schemaVersion':1,'versions':[{'version':'0.4.0','status':'available','updates':{'windows':{'url':url,'sha256':'a'*64}}}]}

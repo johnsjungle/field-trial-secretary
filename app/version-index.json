@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "versions": [
     {
-      "version": "0.5.14",
+      "version": "2026.12.13",
       "date": "2026-12-13",
       "channel": "stable",
       "status": "pending",
-      "summary": "Adds JC/QC check-in and worker scheduling, plus scoped preliminary redraws after adding or moving a dog.",
+      "summary": "Adds JC/QC check-in and worker scheduling, scoped preliminary redraws, and shared courses for lone breed hounds.",
       "releaseUrl": "",
       "downloads": {},
       "readmeUrl": "",
-      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_0.5.14.md"
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_2026.12.13.md"
     },
     {
       "version": "0.5.13",
