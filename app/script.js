@@ -7369,9 +7369,19 @@ function removeUnscoredEntryFromPreliminaryDraw(trial, entryId) {
         return { ...group, courses };
     }).filter((group) => group.courses.length > 0);
     if (!removed) return false;
+    const courseIds = new Set(groups.flatMap((group) => (group.courses || []).map((course) => course.id)));
+    const sharedBreedCourses = (draw.sharedBreedCourses || []).filter((link) => courseIds.has(link.soloCourseId) && courseIds.has(link.hostCourseId));
+    (draw.sharedBreedCourses || []).filter((link) => !sharedBreedCourses.includes(link)).forEach((link) => {
+        const solo = groups.find((group) => group.id === link.soloGroupId);
+        if (solo?.courses?.[0]?.hounds?.[0]) {
+            solo.courses[0].number = 1;
+            solo.courses[0].hounds[0].blanketColor = 'Yellow';
+        }
+    });
     trial.preliminaryDraw = {
         ...draw,
         groups,
+        sharedBreedCourses,
         entriesFingerprint: entryDrawFingerprint(trial.entries || []),
         correctedAt: new Date().toISOString(),
     };
@@ -7971,6 +7981,79 @@ function buildDrawGroup(group) {
     };
 }
 
+function loneBreedCourseOptions(trial, soloGroup) {
+    const draw = trial.preliminaryDraw || {};
+    if (!soloGroup || isQuasiBreedGroup(soloGroup) || soloGroup.mixedStake || soloGroup.splitStake
+        || soloGroup.finalDraw || (soloGroup.runoffs || []).length || (soloGroup.runoffHistory || []).length
+        || (soloGroup.courses || []).length !== 1 || (soloGroup.courses[0].hounds || []).length !== 1) return [];
+    const breedEntries = (trial.entries || []).filter((entry) => clean(runGroupBreedForEntry(entry)) === clean(soloGroup.breed));
+    if (breedEntries.length !== 1) return [];
+    const links = draw.sharedBreedCourses || [];
+    if (links.some((link) => link.soloGroupId === soloGroup.id || link.hostGroupId === soloGroup.id)) return [];
+    const soloPlan = (trial.runPlan || []).find((row) => clean(row.breed) === clean(soloGroup.breed)) || {};
+    if (!clean(soloPlan.judge1)) return [];
+    return (draw.groups || []).flatMap((hostGroup) => {
+        if (hostGroup.id === soloGroup.id || clean(hostGroup.breed) === clean(soloGroup.breed)
+            || isQuasiBreedGroup(hostGroup) || hostGroup.mixedStake || hostGroup.splitStake
+            || hostGroup.finalDraw || (hostGroup.runoffs || []).length || (hostGroup.runoffHistory || []).length
+            || links.some((link) => link.soloGroupId === hostGroup.id)) return [];
+        const hostPlan = (trial.runPlan || []).find((row) => clean(row.breed) === clean(hostGroup.breed)) || {};
+        if (String(soloPlan.fieldId || '') !== String(hostPlan.fieldId || '')
+            || clean(soloPlan.judge1) !== clean(hostPlan.judge1)
+            || clean(soloPlan.judge2) !== clean(hostPlan.judge2)) return [];
+        return (hostGroup.courses || []).filter((course) => (course.hounds || []).length > 0
+            && (course.hounds || []).length < 3
+            && !links.some((link) => link.hostCourseId === course.id)).map((course) => ({
+                group: hostGroup, course,
+                label: `${groupTitle(hostGroup)} — Course ${course.number}`,
+            }));
+    });
+}
+
+function setLoneBreedSharedCourse(soloGroupId, hostCourseId, agreed) {
+    const trial = readForm();
+    const draw = trial.preliminaryDraw;
+    const solo = (draw?.groups || []).find((group) => group.id === soloGroupId);
+    const existing = (draw?.sharedBreedCourses || []).find((link) => link.soloGroupId === soloGroupId);
+    if (!solo || isPreliminaryDrawGroupLocked(trial, solo)) {
+        showPreliminaryDrawLockedMessage('group');
+        return;
+    }
+    if (!hostCourseId) {
+        if (!existing) return;
+        const host = draw.groups.find((group) => group.id === existing.hostGroupId);
+        if (host && isPreliminaryDrawGroupLocked(trial, host)) {
+            showPreliminaryDrawLockedMessage('group');
+            return;
+        }
+        solo.courses[0].number = 1;
+        solo.courses[0].hounds[0].blanketColor = 'Yellow';
+        draw.sharedBreedCourses = (draw.sharedBreedCourses || []).filter((link) => link !== existing);
+        trial.preliminaryDraw = auditDrawChange(draw, `Removed shared course for ${solo.breed}.`);
+    } else {
+        const option = loneBreedCourseOptions(trial, solo).find((item) => item.course.id === hostCourseId);
+        if (!option || !agreed || isPreliminaryDrawGroupLocked(trial, option.group)) {
+            showMessage(rollCallMessage, 'Choose an eligible course and confirm agreement from every involved handler or exhibitor.', 'warning');
+            return;
+        }
+        const used = new Set(option.course.hounds.map((hound) => clean(hound.blanketColor)));
+        const color = ['Yellow', 'Pink', 'Blue'].find((item) => !used.has(clean(item)));
+        if (!color) return;
+        solo.courses[0].number = option.course.number;
+        solo.courses[0].hounds[0].blanketColor = color;
+        draw.sharedBreedCourses = [...(draw.sharedBreedCourses || []), {
+            soloGroupId, soloCourseId: solo.courses[0].id,
+            hostGroupId: option.group.id, hostCourseId,
+            agreedAt: new Date().toISOString(),
+        }];
+        trial.preliminaryDraw = auditDrawChange(draw, `Paired ${solo.breed} with ${option.group.breed} course ${option.course.number}; agreement recorded.`);
+    }
+    upsertTrial(trial);
+    saveTrials();
+    showMessage(rollCallMessage, 'Shared course updated. Reprint the draw and judge sheets; each breed remains scored separately.', 'success');
+    render();
+}
+
 function auditDrawChange(draw, description) {
     return {
         ...draw,
@@ -8023,6 +8106,15 @@ function redrawPreliminaryStakeKeys(trial, targets) {
     const keyFor = (group) => `${clean(group.breed)}|${clean(group.stake)}`;
     const uniqueTargets = [...new Map(targets.map((target) => [keyFor(target), target])).values()];
     const targetKeys = new Set(uniqueTargets.map(keyFor));
+    const affectedIds = new Set(draw.groups.filter((group) => targetKeys.has(keyFor(group))).map((group) => group.id));
+    const removedLinks = (draw.sharedBreedCourses || []).filter((link) => affectedIds.has(link.soloGroupId) || affectedIds.has(link.hostGroupId));
+    const linkedGroups = removedLinks.flatMap((link) => [link.soloGroupId, link.hostGroupId])
+        .map((id) => draw.groups.find((group) => group.id === id)).filter(Boolean);
+    if (linkedGroups.some((group) => isPreliminaryDrawGroupLocked(trial, group))) {
+        showPreliminaryDrawLockedMessage('group');
+        return false;
+    }
+    const sharedLinks = (draw.sharedBreedCourses || []).filter((link) => !affectedIds.has(link.soloGroupId) && !affectedIds.has(link.hostGroupId));
     const present = (trial.entries || []).map(enrichEntryForRollCall)
         .filter((entry) => entry.rollCallStatus === 'present');
     const currentGroups = groupEntriesByBreedAndStake(present, trial.mixedStakeBreeds || [], trial);
@@ -8060,8 +8152,15 @@ function redrawPreliminaryStakeKeys(trial, targets) {
     replacementsByKey.forEach((replacements, key) => {
         if (!placed.has(key)) groups.push(...replacements);
     });
+    removedLinks.forEach((link) => {
+        const solo = groups.find((group) => group.id === link.soloGroupId);
+        if (solo && !affectedIds.has(solo.id) && solo.courses?.[0]?.hounds?.[0]) {
+            solo.courses[0].number = 1;
+            solo.courses[0].hounds[0].blanketColor = 'Yellow';
+        }
+    });
     const description = uniqueTargets.map((target) => `${target.breed} ${target.stake}`).join(' and ');
-    trial.preliminaryDraw = auditDrawChange({ ...draw, groups },
+    trial.preliminaryDraw = auditDrawChange({ ...draw, groups, sharedBreedCourses: sharedLinks },
         `Redrew ${description} from current checked-in entries.`);
     if (!trialEntrySyncIssues(trial).length) {
         trial.preliminaryDraw.entriesFingerprint = entryDrawFingerprint(trial.entries || []);
@@ -8163,6 +8262,11 @@ function updateDrawGroupManualFields(groupId, changes) {
     }
 
     if (group && 'mixedStake' in changes && Boolean(changes.mixedStake) !== Boolean(group.mixedStake)) {
+        if ((draw.sharedBreedCourses || []).some((link) => link.soloGroupId === groupId || link.hostGroupId === groupId)) {
+            showMessage(rollCallMessage, 'Remove the shared breed course before combining or separating stakes.', 'warning');
+            render();
+            return;
+        }
         const breedGroups = draw.groups.filter((item) => clean(item.breed) === clean(group.breed));
         if (breedGroups.some((item) => isPreliminaryDrawGroupLocked(trial, item) || item.finalDraw || (item.runoffs || []).length || (item.runoffHistory || []).length)) {
             showMessage(rollCallMessage, 'Mixed courses must be set before preliminary scoring starts. Existing scores and finals draws were kept.', 'warning');
@@ -8226,6 +8330,12 @@ function moveDrawHound(entryId, targetValue) {
     const targetGroup = draw.groups.find((group) => group.id === targetGroupId);
     const sourceCourse = (sourceGroup?.courses || []).find((course) => (course.hounds || []).some((hound) => hound.entryId === entryId));
     const targetCourse = (targetGroup?.courses || []).find((course) => course.id === targetCourseId);
+    if ((draw.sharedBreedCourses || []).some((link) => [link.soloCourseId, link.hostCourseId].includes(sourceCourse?.id)
+        || [link.soloCourseId, link.hostCourseId].includes(targetCourseId))) {
+        showMessage(rollCallMessage, 'Remove the shared course before moving its hounds or changing blanket assignments.', 'warning');
+        render();
+        return;
+    }
     if ((sourceCourse?.hounds || []).some(houndHasPrelimResult)
         || (targetCourse?.hounds || []).some(houndHasPrelimResult)) {
         showMessage(rollCallMessage, 'A scored course cannot be moved. Clear its preliminary scores before changing the course or blanket assignments.', 'warning');
@@ -8312,6 +8422,7 @@ function clearPrelimCourseScores(course) {
 
 function preliminaryStakeCorrectionOptions(trial, entry, source) {
     if (!entry || !source || source.mixedStake || source.finalsOnly || isLciEntryData(entry.breed, source.stake)) return [];
+    if (((trial.preliminaryDraw || {}).sharedBreedCourses || []).some((link) => link.soloGroupId === source.id || link.hostGroupId === source.id)) return [];
     return rulesForTrial(trial).regularStakes.filter((stake) =>
         clean(stake) !== clean(source.stake)
         && (clean(stake) !== 'SINGLES' || trial.singlesOffered)
@@ -8407,6 +8518,11 @@ function updatePreliminaryDrawBlanket(entryId, color) {
         return;
     }
     const sourceCourse = (sourceGroup.courses || []).find((course) => (course.hounds || []).some((hound) => hound.entryId === entryId));
+    if ((draw.sharedBreedCourses || []).some((link) => [link.soloCourseId, link.hostCourseId].includes(sourceCourse?.id))) {
+        showMessage(rollCallMessage, 'Remove the shared course before changing its blanket colors.', 'warning');
+        render();
+        return;
+    }
     if ((sourceCourse?.hounds || []).some(houndHasPrelimResult)) {
         showMessage(rollCallMessage, 'Clear this course’s preliminary scores before changing its blanket colors.', 'warning');
         render();
@@ -8659,6 +8775,65 @@ function renderPreliminaryDraw(trial) {
         heading.appendChild(redraw);
         heading.appendChild(manualDrawToggleButton(manualKey));
         card.appendChild(heading);
+
+        const sharedLink = (draw.sharedBreedCourses || []).find((link) => link.soloGroupId === group.id);
+        const hostedLinks = (draw.sharedBreedCourses || []).filter((link) => link.hostGroupId === group.id);
+        const sharingOptions = loneBreedCourseOptions(trial, group);
+        if (sharedLink) {
+            const host = draw.groups.find((item) => item.id === sharedLink.hostGroupId);
+            const hostCourse = (host?.courses || []).find((item) => item.id === sharedLink.hostCourseId);
+            const line = document.createElement('p');
+            line.className = 'field-note';
+            line.textContent = `Shares a physical course with ${host ? groupTitle(host) : 'another breed'}, course ${hostCourse?.number || '?'}. Agreement recorded. Scores and placements remain separate.`;
+            card.appendChild(line);
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'secondary small';
+            remove.textContent = 'Remove Shared Course';
+            remove.disabled = groupLocked || Boolean(host && isPreliminaryDrawGroupLocked(trial, host));
+            remove.addEventListener('click', () => setLoneBreedSharedCourse(group.id, '', false));
+            card.appendChild(remove);
+        } else if (hostedLinks.length) {
+            const line = document.createElement('p');
+            line.className = 'field-note';
+            line.textContent = hostedLinks.map((link) => {
+                const solo = draw.groups.find((item) => item.id === link.soloGroupId);
+                const hostCourse = (group.courses || []).find((item) => item.id === link.hostCourseId);
+                return `Course ${hostCourse?.number || '?'} shares a physical run with ${solo ? groupTitle(solo) : 'another breed'}.`;
+            }).join(' ');
+            card.appendChild(line);
+        } else if (sharingOptions.length) {
+            const line = document.createElement('div');
+            line.className = 'draw-manual-row';
+            const select = document.createElement('select');
+            select.className = 'draw-move-select';
+            const prompt = document.createElement('option');
+            prompt.value = '';
+            prompt.textContent = 'Run with another breed...';
+            select.appendChild(prompt);
+            sharingOptions.forEach((item) => {
+                const option = document.createElement('option');
+                option.value = item.course.id;
+                option.textContent = item.label;
+                select.appendChild(option);
+            });
+            const consent = document.createElement('label');
+            consent.className = 'switch compact-switch';
+            const agreed = document.createElement('input');
+            agreed.type = 'checkbox';
+            const consentText = document.createElement('span');
+            consentText.textContent = rulesForTrial(trial).association === 'AKC'
+                ? 'All involved handlers agree' : 'All involved exhibitors agree';
+            consent.append(agreed, consentText);
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.className = 'secondary small';
+            add.textContent = 'Share Course';
+            add.disabled = groupLocked;
+            add.addEventListener('click', () => setLoneBreedSharedCourse(group.id, select.value, agreed.checked));
+            line.append(select, consent, add);
+            card.appendChild(line);
+        }
 
         const manualRow = document.createElement('div');
         manualRow.className = 'draw-manual-row';
@@ -9115,14 +9290,20 @@ const sheetQueueCollapseState = {
     finals: true,
 };
 
-function prelimJudgeSheetPrintSignature(group) {
+function prelimJudgeSheetPrintSignature(group, trial = {}) {
     const draw = group || {};
     const courses = Array.isArray(draw.courses) ? draw.courses : [];
     const courseSignature = courses.map((course) => {
         const hounds = Array.isArray(course.hounds) ? course.hounds : [];
         return `${course.number || ''}:${hounds.map((hound) => `${hound.entryId || ''}-${hound.blanketColor || ''}`).join('|')}`;
     }).join(';');
-    return `${group && group.id ? group.id : ''}|${draw.createdAt || ''}|${courseSignature}`;
+    const links = ((trial.preliminaryDraw || {}).sharedBreedCourses || []).filter((link) => link.hostGroupId === group.id);
+    const sharedSignature = links.map((link) => {
+        const source = ((trial.preliminaryDraw || {}).groups || []).find((item) => item.id === link.soloGroupId);
+        const hound = (source?.courses || []).flatMap((course) => course.hounds || [])[0] || {};
+        return `${link.hostCourseId}:${hound.entryId || ''}-${hound.blanketColor || ''}`;
+    }).join(';');
+    return `${group && group.id ? group.id : ''}|${draw.createdAt || ''}|${courseSignature}|${sharedSignature}`;
 }
 
 function finalsJudgeSheetPrintSignature(group) {
@@ -9141,7 +9322,7 @@ function judgeSheetPrintRecords(trial, key) {
 
 function prelimJudgeSheetStatus(trial, group) {
     const record = judgeSheetPrintRecords(trial, 'prelimJudgeSheetGroups')[group.id] || {};
-    const signature = prelimJudgeSheetPrintSignature(group);
+    const signature = prelimJudgeSheetPrintSignature(group, trial);
     if (record.signature && record.signature === signature) {
         return { key: 'printed', label: `Printed ${formatTimestamp(record.printedAt)}` };
     }
@@ -9177,9 +9358,10 @@ function finalsJudgeSheetReadyGroups(trial) {
 
 function prelimJudgeSheetReadyGroups(trial) {
     const groups = (((trial || {}).preliminaryDraw || {}).groups || []);
+    const soloIds = new Set((((trial || {}).preliminaryDraw || {}).sharedBreedCourses || []).map((link) => link.soloGroupId));
     return sortDrawGroupsForPrint(groups, trial || {}).filter((group) => {
         const courses = Array.isArray(group.courses) ? group.courses : [];
-        return courses.length > 0 && groupHasPrelimHounds(group);
+        return !soloIds.has(group.id) && courses.length > 0 && groupHasPrelimHounds(group);
     });
 }
 
@@ -19960,12 +20142,16 @@ function renderDrawSheet(trial) {
         return;
     }
 
-    sortDrawGroupsForPrint(draw.groups, trial).forEach((group) => {
+    const sharedLinks = draw.sharedBreedCourses || [];
+    const sharedSoloIds = new Set(sharedLinks.map((link) => link.soloGroupId));
+    sortDrawGroupsForPrint(draw.groups, trial).filter((group) => !sharedSoloIds.has(group.id)).forEach((group) => {
         const block = document.createElement('div');
         block.className = 'draw-sheet-group';
 
         const heading = document.createElement('h3');
-        heading.textContent = groupTitleWithField(trial, group);
+        const hostedLinks = sharedLinks.filter((link) => link.hostGroupId === group.id);
+        const sharedBreeds = hostedLinks.map((link) => draw.groups.find((item) => item.id === link.soloGroupId)?.breed).filter(Boolean);
+        heading.textContent = `${groupTitleWithField(trial, group)}${sharedBreeds.length ? ` / ${sharedBreeds.join(' / ')} (shared course)` : ''}`;
         block.appendChild(heading);
 
         if (group.manualNote) {
@@ -19990,7 +20176,12 @@ function renderDrawSheet(trial) {
 
         const tbody = document.createElement('tbody');
         (group.courses || []).forEach((course) => {
-            const hounds = [...(course.hounds || [])].sort((a, b) => Number(a.drawPosition || 0) - Number(b.drawPosition || 0));
+            const guests = hostedLinks.filter((link) => link.hostCourseId === course.id).flatMap((link) => {
+                const source = draw.groups.find((item) => item.id === link.soloGroupId);
+                return (source?.courses || []).find((item) => item.id === link.soloCourseId)?.hounds || [];
+            });
+            const hounds = [...(course.hounds || []), ...guests].sort((a, b) =>
+                ['Yellow', 'Pink', 'Blue'].indexOf(a.blanketColor) - ['Yellow', 'Pink', 'Blue'].indexOf(b.blanketColor));
             if (hounds.length === 0) {
                 const tr = document.createElement('tr');
                 tr.appendChild(textCell(course.number || ''));
@@ -20253,7 +20444,7 @@ function markPreliminaryJudgeSheetGroupsPrinted(groupIds) {
     groups.forEach((group) => {
         groupRecords[group.id] = {
             printedAt,
-            signature: prelimJudgeSheetPrintSignature(group),
+            signature: prelimJudgeSheetPrintSignature(group, trial),
             title: groupTitle(group),
         };
     });

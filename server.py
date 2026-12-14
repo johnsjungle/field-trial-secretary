@@ -1940,11 +1940,26 @@ def draw_sheet_page_capacity(association: str) -> int:
 
 def flatten_draw_courses(groups: list[dict], trial: dict | None = None) -> list[dict]:
     blocks: list[dict] = []
+    links = ((trial or {}).get("preliminaryDraw") or {}).get("sharedBreedCourses") or []
+    by_id = {str(group.get("id")): group for group in groups}
+    source_ids = {str(link.get("soloCourseId")) for link in links}
     for group in groups:
         for course in group.get("courses") or []:
+            if str(course.get("id")) in source_ids:
+                continue
             hounds = sorted(course.get("hounds") or [], key=lambda hound: int(hound.get("drawPosition") or 0))
+            shared_breeds = []
+            for link in links:
+                if str(link.get("hostCourseId")) != str(course.get("id")):
+                    continue
+                source = by_id.get(str(link.get("soloGroupId"))) or {}
+                source_course = next((item for item in source.get("courses") or [] if str(item.get("id")) == str(link.get("soloCourseId"))), None)
+                if source_course:
+                    hounds.extend(source_course.get("hounds") or [])
+                    shared_breeds.append(str(source.get("breed") or ""))
+            hounds = sorted(hounds, key=lambda hound: {"YELLOW": 0, "PINK": 1, "BLUE": 2}.get(clean_text(hound.get("blanketColor")), 3))
             blocks.append({
-                "breed": group.get("breed") or "",
+                "breed": " / ".join([str(group.get("breed") or ""), *shared_breeds]) if shared_breeds else group.get("breed") or "",
                 "fieldName": field_name_for_breed(trial or {}, group.get("breed")),
                 "stake": abbreviate_stake(group.get("drawStake") or ("Mixed" if group.get("mixedStake") else group.get("stake") or "")),
                 "mixedStake": bool(group.get("mixedStake")),
@@ -1957,6 +1972,7 @@ def flatten_draw_courses(groups: list[dict], trial: dict | None = None) -> list[
                 "flight": group.get("flight") or "A",
                 "course": course.get("number") or "",
                 "hounds": hounds,
+                "sharedBreeds": shared_breeds,
             })
     return blocks
 
@@ -2144,21 +2160,27 @@ def draw_akc_overlay(pdf: canvas.Canvas, trial: dict, course_blocks: list[dict],
         block_top = top + global_y
 
 
-        raw_breed = clean_text(block.get("judgeBreed") or block.get("breed") or "")
-        breed_key = raw_breed if raw_breed in breed_centers else breed_aliases.get(raw_breed)
-        breed_offset = breed_centers.get(breed_key)
-        if breed_offset is not None:
-            center_x = column_x + breed_offset + breed_circle_x_adjust
-            center_y = y_from_top(block_top + breed_circle_y_offset)
-            pdf.setStrokeColorRGB(0.85, 0, 0)
-            pdf.setLineWidth(breed_circle_weight)
-            pdf.ellipse(
-                center_x - breed_circle_rx, center_y - breed_circle_ry,
-                center_x + breed_circle_rx, center_y + breed_circle_ry,
-                stroke=1, fill=0,
-            )
-        elif raw_breed not in {"", "BIF", "BIE"}:
-            label = "Singles" if raw_breed == "SINGLES" else clean_text(block.get("breed") or "")
+        breed_values = ([block.get("breed", "").split(" / ")[0], *(block.get("sharedBreeds") or [])]
+                        if block.get("sharedBreeds") else [block.get("judgeBreed") or block.get("breed") or ""])
+        unlisted = []
+        for breed_value in breed_values:
+            raw_breed = clean_text(breed_value)
+            breed_key = raw_breed if raw_breed in breed_centers else breed_aliases.get(raw_breed)
+            breed_offset = breed_centers.get(breed_key)
+            if breed_offset is not None:
+                center_x = column_x + breed_offset + breed_circle_x_adjust
+                center_y = y_from_top(block_top + breed_circle_y_offset)
+                pdf.setStrokeColorRGB(0.85, 0, 0)
+                pdf.setLineWidth(breed_circle_weight)
+                pdf.ellipse(
+                    center_x - breed_circle_rx, center_y - breed_circle_ry,
+                    center_x + breed_circle_rx, center_y + breed_circle_ry,
+                    stroke=1, fill=0,
+                )
+            elif raw_breed not in {"", "BIF", "BIE"}:
+                unlisted.append("Singles" if raw_breed == "SINGLES" else str(breed_value))
+        if unlisted:
+            label = " / ".join(unlisted)
             pdf.setFillColorRGB(0.85, 0, 0)
             pdf.setFont("Helvetica-Bold", unlisted_breed_font_size)
             pdf.drawString(
@@ -2331,7 +2353,7 @@ def draw_sheet_hound_name(hound: dict, block: dict, max_chars: int | None = None
     block_breed = clean_text(block.get("breed"))
     block_stake = clean_text(block.get("stake"))
     block_phase = clean_text(block.get("phase"))
-    show_breed = block_breed == "SINGLES" or block_stake == "SINGLES" or block_breed in {"BIF", "BIE"} or block_phase in {"BIF", "BIE"}
+    show_breed = bool(block.get("sharedBreeds")) or block_breed == "SINGLES" or block_stake == "SINGLES" or block_breed in {"BIF", "BIE"} or block_phase in {"BIF", "BIE"}
     if show_breed:
         breed = hound.get("breed") or hound.get("entryBreed") or hound.get("registeredBreed") or ""
         display = huntmaster_breed_initials(breed)
@@ -5815,12 +5837,29 @@ def flatten_judge_courses(trial: dict, group_ids: list[str] | None = None) -> li
         for row in trial.get("runPlan") or []
     }
     selected_ids = {str(value or "") for value in (group_ids or []) if str(value or "")}
+    links = ((trial.get("preliminaryDraw") or {}).get("sharedBreedCourses") or [])
+    all_groups = draw_groups_for_print(trial)
+    by_id = {str(group.get("id")): group for group in all_groups}
+    source_ids = {str(link.get("soloCourseId")) for link in links}
     courses = []
-    for group in draw_groups_for_print(trial):
-        if selected_ids and str(group.get("id") or "") not in selected_ids:
+    for group in all_groups:
+        group_links = [link for link in links if str(link.get("hostGroupId")) == str(group.get("id"))]
+        if selected_ids and str(group.get("id") or "") not in selected_ids and not any(str(link.get("soloGroupId")) in selected_ids for link in group_links):
             continue
         for course in group.get("courses") or []:
+            if str(course.get("id")) in source_ids:
+                continue
             hounds = sorted(course.get("hounds") or [], key=lambda hound: int(hound.get("drawPosition") or 0))
+            shared_breeds = []
+            for link in group_links:
+                if str(link.get("hostCourseId")) != str(course.get("id")):
+                    continue
+                source = by_id.get(str(link.get("soloGroupId"))) or {}
+                source_course = next((item for item in source.get("courses") or [] if str(item.get("id")) == str(link.get("soloCourseId"))), None)
+                if source_course:
+                    hounds.extend(source_course.get("hounds") or [])
+                    shared_breeds.append(str(source.get("breed") or ""))
+            hounds = sorted(hounds, key=lambda hound: {"YELLOW": 0, "PINK": 1, "BLUE": 2}.get(clean_text(hound.get("blanketColor")), 3))
             mixed_stakes = sorted({
                 abbreviate_stake(hound.get("stake") or "")
                 for hound in hounds
@@ -5828,6 +5867,7 @@ def flatten_judge_courses(trial: dict, group_ids: list[str] | None = None) -> li
             }, key=lambda value: clean_text(value))
             courses.append({
                 "breed": group.get("judgeBreed") or group.get("breed") or "",
+                "sharedBreeds": shared_breeds,
                 "fieldName": field_name_for_breed(trial, group.get("breed")),
                 "stake": group.get("judgeStake") or abbreviate_stake(group.get("stake") or ""),
                 "flight": group.get("flight") or "A",
@@ -6067,7 +6107,15 @@ def build_akc_judge_overlay(trial: dict, course: dict) -> bytes:
     pdf.drawString(275, 716, safe_text(trial.get("startsOn"), 16))
     draw_field_label(pdf, course.get("fieldName"), 420, 748, right=True, font_size=7)
     draw_akc_judge_breed_mark(pdf, course.get("breed"))
+    for shared_breed in course.get("sharedBreeds") or []:
+        draw_akc_judge_breed_mark(pdf, shared_breed)
+    if course.get("sharedBreeds"):
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawCentredString(306, 684, safe_text("SHARED BREEDS: " + " / ".join([str(course.get("breed")), *course["sharedBreeds"]]), 42))
     draw_akc_phase_check(pdf, course.get("phase"))
+    if course.get("sharedBreeds"):
+        for shared_stake in {hound.get("stake") for hound in course.get("hounds") or [] if hound.get("stake")}:
+            draw_akc_stake_check(pdf, shared_stake)
     if course.get("mixedStake") and clean_text(course.get("phase")) not in {"BOB", "BIF", "BIE", "RUNOFF"}:
         stakes = course.get("mixedStakes") or [hound.get("stake") for hound in course.get("hounds") or []]
         stakes = list(dict.fromkeys(str(stake).strip() for stake in stakes if stake))
@@ -6195,10 +6243,20 @@ def draw_asfa_judge_form(pdf: canvas.Canvas, trial: dict, form: dict, x: float, 
         pdf.drawCentredString(x + 202, y_from_top(76 + y_adjust), safe_text(f"FIELD: {field_name}", 34))
         pdf.restoreState()
     draw_asfa_breed_mark(pdf, x, form.get("breed"), y_adjust, layout)
+    for shared_breed in form.get("sharedBreeds") or []:
+        draw_asfa_breed_mark(pdf, x, shared_breed, y_adjust, layout)
+    if form.get("sharedBreeds"):
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawString(x + layout.get("mixedTextX", 292), y_from_top(layout.get("mixedTextY", 169) + y_adjust),
+                       safe_text("SHARED BREEDS", 16))
+        pdf.setFont("Helvetica", layout["fontSize"])
     lci_type = infer_asfa_lci_type(form)
     if lci_type:
         draw_asfa_lci_mark(pdf, x, lci_type, y_adjust, layout)
     draw_asfa_stake_mark(pdf, x, form.get("stake"), y_adjust, layout, form.get("phase"), form)
+    if form.get("sharedBreeds"):
+        for shared_stake in {hound.get("stake") for hound in form.get("hounds") or [] if hound.get("stake")}:
+            draw_asfa_stake_mark(pdf, x, shared_stake, y_adjust, layout, form.get("phase"), form)
     draw_asfa_mixed_text(pdf, x, form, y_adjust, layout)
     draw_asfa_flight_mark(pdf, x, form.get("flight") or "A", y_adjust, layout)
     draw_asfa_phase_mark(pdf, x, y_adjust, layout, form.get("phase"))
