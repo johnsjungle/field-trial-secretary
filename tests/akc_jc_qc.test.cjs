@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const AkcTests = require('../app/akc_tests.js');
 
+const checkedIn = AkcTests.normalize({ id: 'check-in', testType: 'JC', rollCallStatus: 'present', rollCallNotes: 'Checked in' });
+assert.equal(checkedIn.rollCallStatus, 'present');
+assert.equal(checkedIn.rollCallNotes, 'Checked in');
+
 const entry = {
     id: 'entry-1',
     houndId: 'hound-1',

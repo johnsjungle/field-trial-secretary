@@ -2736,7 +2736,7 @@ function operationalGroupName(groups, id, fallback = '') {
 
 function rollCallLaneForEntry(trial, entry) {
     const lanes = rollCallLanesForTrial(trial);
-    const row = (trial.runPlan || []).find((item) => clean(item.breed) === clean(runGroupBreedForEntry(entry)));
+    const row = (trial.runPlan || []).find((item) => clean(item.breed) === clean(entry.runPlanBreed || runGroupBreedForEntry(entry)));
     return {
         id: row?.rollCallLaneId || lanes[0].id,
         name: operationalGroupName(lanes, row?.rollCallLaneId, lanes[0].name),
@@ -3782,7 +3782,10 @@ function entryDrawFingerprint(entries = []) {
 }
 
 function entriesChangedAfterRunPlan(trial) {
-    return Boolean(trial && trial.runPlanEntriesFingerprint && entrySetupFingerprint(trial.entries || []) !== trial.runPlanEntriesFingerprint);
+    if (!trial) return false;
+    const testRow = (trial.runPlan || []).find((row) => clean(row.breed) === 'JCQC');
+    if (rulesForTrial(trial).association === 'AKC' && (trial.akcTests || []).length !== Number(testRow?.entryCount || 0)) return true;
+    return Boolean(trial.runPlanEntriesFingerprint && entrySetupFingerprint(trial.entries || []) !== trial.runPlanEntriesFingerprint);
 }
 
 function entriesChangedAfterPreliminaryDraw(trial) {
@@ -3856,7 +3859,14 @@ function trialEntrySyncWarning(trial) {
 
 function entriesChangedAfterPrinted(trial, key) {
     const printedFingerprint = trial && trial.printStatusFingerprints && trial.printStatusFingerprints[key];
-    return Boolean(printedFingerprint && entrySetupFingerprint((trial || {}).entries || []) !== printedFingerprint);
+    return Boolean(printedFingerprint && printEntryFingerprint(trial, key) !== printedFingerprint);
+}
+
+function printEntryFingerprint(trial, key) {
+    const entries = ['rollCallSheet', 'workerSheet'].includes(key)
+        ? rollCallSheetEntries(trial || {})
+        : ((trial || {}).entries || []);
+    return entrySetupFingerprint(entries);
 }
 
 function printStatus(trial, key) {
@@ -4255,7 +4265,7 @@ function markTrialGuidePrinted(key) {
     trial.printStatusFingerprints = {
         ...((existing && existing.printStatusFingerprints) || {}),
         ...(trial.printStatusFingerprints || {}),
-        [key]: entrySetupFingerprint(trial.entries || []),
+        [key]: printEntryFingerprint(trial, key),
     };
     upsertTrial(trial);
     saveTrials();
@@ -6775,11 +6785,12 @@ function renderRollCall(trial) {
     }
 
     const entries = (trial.entries || trial.hounds || []).map(enrichEntryForRollCall);
+    const checkInEntries = entries.concat(akcTestRollCallEntries(trial));
     const ownerLetters = buildOwnerSeparationLetters(entries);
-    updateRollCallAllPresentControl(entries);
+    updateRollCallAllPresentControl(checkInEntries);
 
     body.innerHTML = '';
-    if (entries.length === 0) {
+    if (checkInEntries.length === 0) {
         const empty = document.createElement('tr');
         const cell = document.createElement('td');
         cell.colSpan = 9;
@@ -6791,7 +6802,7 @@ function renderRollCall(trial) {
         return;
     }
 
-    entries.forEach((entry) => {
+    checkInEntries.forEach((entry) => {
         const tr = document.createElement('tr');
         if (entryNeedsDocuments(entry)) {
             tr.classList.add('roll-call-needs-documents');
@@ -6920,7 +6931,7 @@ function rollCallPresentCell(entry) {
     checkbox.type = 'checkbox';
     checkbox.checked = entry.rollCallStatus === 'present';
     checkbox.addEventListener('change', () => {
-        updateEntryRollCall(entry.id, { rollCallStatus: checkbox.checked ? 'present' : 'absent' });
+        (entry.isAkcTest ? updateAkcTestRollCall : updateEntryRollCall)(entry.akcTestId || entry.id, { rollCallStatus: checkbox.checked ? 'present' : 'absent' });
     });
     const text = document.createElement('span');
     text.textContent = 'Present';
@@ -6948,7 +6959,7 @@ function rollCallReasonCell(entry) {
     });
     select.value = entry.rollCallStatus === 'present' ? '' : (entry.rollCallStatus || '');
     select.disabled = entry.rollCallStatus === 'present';
-    select.addEventListener('change', () => updateEntryRollCall(entry.id, { rollCallStatus: select.value }));
+    select.addEventListener('change', () => (entry.isAkcTest ? updateAkcTestRollCall : updateEntryRollCall)(entry.akcTestId || entry.id, { rollCallStatus: select.value }));
     td.appendChild(select);
     return td;
 }
@@ -6958,7 +6969,7 @@ function rollCallNotesCell(entry) {
     const input = document.createElement('input');
     input.value = entry.rollCallNotes || '';
     input.placeholder = 'Notes';
-    input.addEventListener('change', () => updateEntryRollCall(entry.id, { rollCallNotes: input.value.trim() }));
+    input.addEventListener('change', () => (entry.isAkcTest ? updateAkcTestRollCall : updateEntryRollCall)(entry.akcTestId || entry.id, { rollCallNotes: input.value.trim() }));
     td.appendChild(input);
     return td;
 }
@@ -7396,6 +7407,17 @@ async function updateEntryRollCall(entryId, changes) {
     render();
 }
 
+function updateAkcTestRollCall(testId, changes) {
+    const trial = readForm();
+    if (!trial.akcTests?.some((record) => record.id === testId)) return;
+    trial.akcTests = trial.akcTests.map((record) => record.id === testId
+        ? window.AkcTests.normalize({ ...record, ...changes, updatedAt: new Date().toISOString() })
+        : record);
+    upsertTrial(trial);
+    saveTrials();
+    render();
+}
+
 function updateRollCallAllPresentControl(entries) {
     const checkbox = document.getElementById('rollCallAllPresent');
     if (!checkbox) {
@@ -7408,7 +7430,8 @@ function updateRollCallAllPresentControl(entries) {
 function setAllRollCallPresent(isPresent) {
     const trial = readForm();
     const entries = trial.entries || [];
-    if (entries.length === 0) {
+    const testCount = rulesForTrial(trial).association === 'AKC' ? (trial.akcTests || []).length : 0;
+    if (entries.length + testCount === 0) {
         showMessage(rollCallMessage, 'No hounds are entered in this trial yet.', 'warning');
         return;
     }
@@ -7417,12 +7440,18 @@ function setAllRollCallPresent(isPresent) {
         ...entry,
         rollCallStatus: isPresent ? 'present' : '',
     }));
+    if (testCount) {
+        trial.akcTests = trial.akcTests.map((record) => window.AkcTests.normalize({
+            ...record,
+            rollCallStatus: isPresent ? 'present' : '',
+        }));
+    }
     upsertTrial(trial);
     saveTrials();
     showMessage(
         rollCallMessage,
         isPresent
-            ? `Marked ${entries.length} hound${entries.length === 1 ? '' : 's'} present. Uncheck any hound that is absent, lame, in season, breed DQ, scratched, or excused.`
+            ? `Marked ${entries.length + testCount} hound${entries.length + testCount === 1 ? '' : 's'} present. Uncheck any hound that is absent, lame, in season, breed DQ, scratched, or excused.`
             : 'Cleared roll call present checks.',
         isPresent ? 'success' : 'warning'
     );
@@ -7971,53 +8000,110 @@ function redrawPreliminaryDrawGroup(groupId) {
         return;
     }
 
-    if (isPreliminaryDrawGroupLocked(trial, existingGroup)) {
+    const affectedGroups = draw.groups.filter((group) => clean(group.breed) === clean(existingGroup.breed)
+        && clean(group.stake) === clean(existingGroup.stake));
+    if (affectedGroups.some((group) => isPreliminaryDrawGroupLocked(trial, group))) {
         showPreliminaryDrawLockedMessage('group');
         render();
         return;
     }
+    redrawCurrentPreliminaryStake(trial, existingGroup.breed, existingGroup.stake);
+}
 
-    const entries = (trial.entries || []).map(enrichEntryForRollCall);
-    const presentEntryById = new Map(entries
-        .filter((entry) => entry.rollCallStatus === 'present')
-        .map((entry) => [entry.id, entry]));
-    const currentGroupEntryIds = (existingGroup.courses || [])
-        .flatMap((course) => course.hounds || [])
-        .map((hound) => hound.entryId)
-        .filter(Boolean);
-    const currentGroupEntries = uniqueNames(currentGroupEntryIds)
-        .map((entryId) => presentEntryById.get(entryId))
-        .filter(Boolean);
+function redrawCurrentPreliminaryStake(trial, breed, stake) {
+    return redrawPreliminaryStakeKeys(trial, [{ breed, stake }]);
+}
 
-    if (currentGroupEntries.length === 0) {
-        showMessage(rollCallMessage, 'No present hounds found for that run group.', 'warning');
-        return;
+function redrawPreliminaryStakeKeys(trial, targets) {
+    const draw = trial.preliminaryDraw;
+    if (!draw || !Array.isArray(draw.groups) || trial.archivedAt || trial.scorebook?.prelimsLocked) {
+        showPreliminaryDrawLockedMessage('draw');
+        return false;
     }
-
-    const replacement = buildDrawGroup({
-        key: existingGroup.key || `${existingGroup.breed}|${existingGroup.stake}`,
-        breed: existingGroup.breed,
-        stake: existingGroup.stake,
-        flight: existingGroup.flight || '',
-        splitStake: Boolean(existingGroup.splitStake),
-        splitLabel: existingGroup.splitLabel || '',
-        splitRule: existingGroup.splitRule || null,
-        entries: currentGroupEntries,
+    const keyFor = (group) => `${clean(group.breed)}|${clean(group.stake)}`;
+    const uniqueTargets = [...new Map(targets.map((target) => [keyFor(target), target])).values()];
+    const targetKeys = new Set(uniqueTargets.map(keyFor));
+    const present = (trial.entries || []).map(enrichEntryForRollCall)
+        .filter((entry) => entry.rollCallStatus === 'present');
+    const currentGroups = groupEntriesByBreedAndStake(present, trial.mixedStakeBreeds || [], trial);
+    const oldGroups = draw.groups.filter((group) => targetKeys.has(keyFor(group)));
+    if (oldGroups.some((group) => isPreliminaryDrawGroupLocked(trial, group)
+        || group.finalsOnly || group.finalDraw || (group.runoffs || []).length || (group.runoffHistory || []).length)) {
+        showPreliminaryDrawLockedMessage('group');
+        return false;
+    }
+    const replacementsByKey = new Map();
+    for (const target of uniqueTargets) {
+        const key = keyFor(target);
+        if (replacementsByKey.has(key)) continue;
+        const previousGroups = oldGroups.filter((group) => keyFor(group) === key);
+        const replacements = currentGroups.filter((group) => keyFor(group) === key).map((group) => {
+            const previous = previousGroups.find((old) => String(old.flight || '') === String(group.flight || ''));
+            const replacement = buildDrawGroup(group);
+            if (previous) replacement.id = previous.id;
+            return replacement;
+        });
+        replacementsByKey.set(key, replacements);
+    }
+    if (![...replacementsByKey.values()].some((groups) => groups.length)) {
+        showMessage(rollCallMessage, 'No checked-in hounds are in the selected stake. Check in the dog first.', 'warning');
+        return false;
+    }
+    const placed = new Set();
+    const groups = draw.groups.flatMap((group) => {
+        const key = keyFor(group);
+        if (!replacementsByKey.has(key)) return [group];
+        if (placed.has(key)) return [];
+        placed.add(key);
+        return replacementsByKey.get(key);
     });
-    replacement.id = existingGroup.id;
-    replacement.mixedStake = existingGroup.mixedStake || false;
-    replacement.manualNote = existingGroup.manualNote || '';
-    replacement.manuallyAltered = existingGroup.manuallyAltered || false;
-    trial.preliminaryDraw = auditDrawChange({
-        ...draw,
-        createdAt: new Date().toISOString(),
-        groups: draw.groups.map((group) => group.id === groupId ? replacement : group),
-    }, `Redrew ${existingGroup.breed} ${existingGroup.stake}.`);
-
+    replacementsByKey.forEach((replacements, key) => {
+        if (!placed.has(key)) groups.push(...replacements);
+    });
+    const description = uniqueTargets.map((target) => `${target.breed} ${target.stake}`).join(' and ');
+    trial.preliminaryDraw = auditDrawChange({ ...draw, groups },
+        `Redrew ${description} from current checked-in entries.`);
+    if (!trialEntrySyncIssues(trial).length) {
+        trial.preliminaryDraw.entriesFingerprint = entryDrawFingerprint(trial.entries || []);
+    }
+    if ((trial.runPlan || []).length) {
+        trial.runPlan = buildRunPlanRowsForTrial(trial);
+        if (!trialEntrySyncIssues(trial).length) {
+            trial.runPlanEntriesFingerprint = entrySetupFingerprint(trial.entries || []);
+        }
+    }
     upsertTrial(trial);
     saveTrials();
-    showMessage(rollCallMessage, `Redrew ${existingGroup.breed} ${existingGroup.stake}.`, 'success');
+    showMessage(rollCallMessage, `Redrew only ${description} from checked-in hounds. Reprint the affected draw sheets and confirm new blanket colors.`, 'success');
     render();
+    return true;
+}
+
+function drawMissingPreliminaryStake(breed, stake) {
+    const trial = readForm();
+    if (!trial.preliminaryDraw || trial.scorebook?.prelimsLocked) {
+        showPreliminaryDrawLockedMessage('draw');
+        return;
+    }
+    redrawCurrentPreliminaryStake(trial, breed, stake);
+}
+
+function redrawPreliminaryDrawForEntry(entryId) {
+    const trial = readForm();
+    const entry = (trial.entries || []).find((item) => item.id === entryId);
+    if (!entry || !trial.preliminaryDraw) return;
+    if (entry.rollCallStatus !== 'present') {
+        showMessage(rollCallMessage, 'Check this dog in as present before updating its draw.', 'warning');
+        return;
+    }
+    const source = trial.preliminaryDraw.groups.find((group) => (group.courses || [])
+        .some((course) => (course.hounds || []).some((hound) => hound.entryId === entryId)));
+    const current = groupEntriesByBreedAndStake((trial.entries || []).map(enrichEntryForRollCall)
+        .filter((item) => item.rollCallStatus === 'present'), trial.mixedStakeBreeds || [], trial)
+        .find((group) => group.entries.some((item) => item.id === entryId));
+    if (!current) return;
+    const targets = [source, current].filter(Boolean).map((group) => ({ breed: group.breed, stake: group.stake }));
+    redrawPreliminaryStakeKeys(trial, targets);
 }
 
 function updateDrawSeparationGroup(entryId, groupValue) {
@@ -8689,6 +8775,31 @@ function renderPreliminaryDraw(trial) {
             card.appendChild(courseBlock);
         });
 
+        container.appendChild(card);
+    });
+
+    const presentEntries = (trial.entries || []).map(enrichEntryForRollCall)
+        .filter((entry) => entry.rollCallStatus === 'present');
+    const missingStakes = new Map();
+    groupEntriesByBreedAndStake(presentEntries, trial.mixedStakeBreeds || [], trial).forEach((group) => {
+        const key = `${clean(group.breed)}|${clean(group.stake)}`;
+        if (!draw.groups.some((drawGroup) => clean(drawGroup.breed) === clean(group.breed)
+            && clean(drawGroup.stake) === clean(group.stake))) {
+            missingStakes.set(key, group);
+        }
+    });
+    missingStakes.forEach((group) => {
+        const card = document.createElement('div');
+        card.className = 'course-group';
+        const title = document.createElement('h3');
+        title.textContent = `${groupTitle(group)} — not drawn yet`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'secondary small';
+        button.textContent = 'Draw New Stake';
+        button.disabled = Boolean(trial.scorebook?.prelimsLocked);
+        button.addEventListener('click', () => drawMissingPreliminaryStake(group.breed, group.stake));
+        card.append(title, button);
         container.appendChild(card);
     });
 
@@ -17319,7 +17430,7 @@ function renderEntryTrialTargets() {
 function buildRunPlanFromEntries() {
     const trial = readForm();
     const entries = trial.entries || [];
-    if (entries.length === 0 && !trial.runPlanIncludeAllBreeds) {
+    if (entries.length === 0 && !(trial.akcTests || []).length && !trial.runPlanIncludeAllBreeds) {
         showMessage(runPlanMessage, 'Enter hounds before building a run plan.', 'warning');
         return;
     }
@@ -17353,6 +17464,13 @@ function buildRunPlanRowsForTrial(trial) {
     const existing = new Map((trial.runPlan || []).map((row) => [runPlanKey(row.breed), row]));
     const entryGroups = groupEntriesForRunPlan(trial.entries || []);
     const groups = new Map(entryGroups.map((group) => [group.key, group]));
+    if (rulesForTrial(trial).association === 'AKC' && (trial.akcTests || []).length) {
+        groups.set(runPlanKey('JC/QC'), {
+            key: runPlanKey('JC/QC'),
+            breed: 'JC/QC',
+            entries: trial.akcTests,
+        });
+    }
     if (trial.runPlanIncludeAllBreeds) {
         allEligibleRunPlanGroups(trial).forEach((group) => {
             if (!groups.has(group.key)) groups.set(group.key, group);
@@ -17382,6 +17500,11 @@ function buildRunPlanRowsForTrial(trial) {
         rollCallLaneId: existing.get(group.key)?.rollCallLaneId || rollCallLanesForTrial(trial)[0].id,
     }));
     return applyPremiumJudgeAssignmentsToRunPlan(trial, rows);
+}
+
+function refreshAkcTestRunPlan(trial) {
+    if (!trial || rulesForTrial(trial).association !== 'AKC' || !(trial.runPlan || []).length) return trial;
+    return { ...trial, runPlan: buildRunPlanRowsForTrial(trial) };
 }
 
 function groupEntriesForRunPlan(entries) {
@@ -19206,15 +19329,43 @@ function runPlanRowsForPrint(trial) {
     const selectedField = selectedPrintField(trial);
     return sortedRunPlanRows(trial.runPlan || [], fields)
         .filter((row) => fields.length <= 1 || row.fieldId === selectedField.id)
-        .filter((row) => entriesForRunGroupBreed(trial, row.breed).length > 0);
+        .filter((row) => clean(row.breed) === 'JCQC'
+            ? rulesForTrial(trial).association === 'AKC' && (trial.akcTests || []).length > 0
+            : entriesForRunGroupBreed(trial, row.breed).length > 0);
 }
 
 function entriesForPrintField(trial) {
     const fields = eventFieldsForTrial(trial);
-    if (fields.length <= 1) return trial.entries || [];
+    const entries = rollCallSheetEntries(trial);
+    if (fields.length <= 1) return entries;
     const selectedField = selectedPrintField(trial);
     const fieldByBreed = new Map((trial.runPlan || []).map((row) => [clean(row.breed), row.fieldId]));
-    return (trial.entries || []).filter((entry) => fieldByBreed.get(clean(runGroupBreedForEntry(entry))) === selectedField.id);
+    return entries.filter((entry) => (fieldByBreed.get(clean(entry.runPlanBreed || runGroupBreedForEntry(entry))) || fields[0].id) === selectedField.id);
+}
+
+function rollCallSheetEntries(trial) {
+    const entries = [...(trial.entries || [])];
+    if (rulesForTrial(trial).association !== 'AKC') return entries;
+    return entries.concat(akcTestRollCallEntries(trial));
+}
+
+function akcTestRollCallEntries(trial) {
+    if (rulesForTrial(trial).association !== 'AKC') return [];
+    return (trial.akcTests || []).map((record) => ({
+        id: `akc-test-${record.id}`,
+        akcTestId: record.id,
+        callName: record.callName || '',
+        registeredName: record.registeredName || '',
+        registrationNumber: record.registrationNumber || '',
+        breed: record.breed || '',
+        className: record.testType || '',
+        owner: record.owner || '',
+        handler: record.handler || '',
+        rollCallStatus: record.rollCallStatus || '',
+        rollCallNotes: record.rollCallNotes || '',
+        runPlanBreed: 'JC/QC',
+        isAkcTest: true,
+    }));
 }
 
 function renderWorkerSheet(trial) {
@@ -19233,7 +19384,9 @@ function renderWorkerSheet(trial) {
     if (showField) headers.push('Field');
     headers.push('Order', 'Entries');
     if (showMixed) headers.push('Mixed');
-    headers.push('Open', rulesForTrial(trial).association === 'AKC' ? 'Specials' : 'Fch/Exc', 'Vet', 'Judges', 'Lure Operator', 'Huntmaster');
+    headers.push('Open', rulesForTrial(trial).association === 'AKC' ? 'Specials' : 'Fch/Exc', 'Vet');
+    if (rulesForTrial(trial).association === 'AKC') headers.push('JC/QC');
+    headers.push('Judges', 'Lure Operator', 'Huntmaster');
     if (showPaddock) headers.push('Paddock');
     if (showFieldClerk) headers.push('Field Clerk');
 
@@ -19268,14 +19421,18 @@ function renderWorkerSheet(trial) {
         tr.appendChild(textCell(row.runOrder));
         tr.appendChild(workerSheetBreedCell(row.breed, stakeRuns.total));
         if (showMixed) tr.appendChild(textCell(stakeRuns.mixed));
-        [
+        const values = [
             stakeRuns.open,
             stakeRuns.fchExc,
             stakeRuns.vet,
+        ];
+        if (rulesForTrial(trial).association === 'AKC') values.push(stakeRuns.jcQc || '');
+        values.push(
             [row.judge1, row.judge2].filter(Boolean).join(' / '),
             row.lureOperator,
             row.huntmaster,
-        ].forEach((value) => tr.appendChild(textCell(value)));
+        );
+        values.forEach((value) => tr.appendChild(textCell(value)));
         if (showPaddock) tr.appendChild(textCell(row.paddock));
         if (showFieldClerk) tr.appendChild(textCell(row.fieldClerk));
         body.appendChild(tr);
@@ -19305,6 +19462,16 @@ function workerSheetBreedCell(breed, entryTotal) {
 }
 
 function workerSheetStakeRuns(trial, breed) {
+    if (clean(breed) === 'JCQC' && rulesForTrial(trial).association === 'AKC') {
+        const tests = trial.akcTests || [];
+        const jc = tests.filter((record) => record.testType === 'JC').length;
+        const qc = tests.filter((record) => record.testType === 'QC').length;
+        return {
+            mixed: '', open: '', fchExc: '', vet: '',
+            jcQc: [jc ? `JC ${jc}` : '', qc ? `QC ${qc}` : ''].filter(Boolean).join(' / '),
+            total: tests.length,
+        };
+    }
     const entries = entriesForRunGroupBreed(trial, breed);
     const mixedEligibility = mixedStakeEligibilityForEntries(entries, breed);
     const mixedActive = mixedStakeBreedEnabled(trial, breed) && mixedEligibility.eligible;
@@ -19574,7 +19741,7 @@ function formatJudgeMapCourseBreakdown(count, fillCourses = false) {
 function rollCallAssignmentForEntry(trial, entry) {
     const fields = eventFieldsForTrial(trial);
     const lanes = rollCallLanesForTrial(trial);
-    const row = (trial.runPlan || []).find((item) => clean(item.breed) === clean(runGroupBreedForEntry(entry)));
+    const row = (trial.runPlan || []).find((item) => clean(item.breed) === clean(entry.runPlanBreed || runGroupBreedForEntry(entry)));
     const fieldId = row?.fieldId || fields[0].id;
     const laneId = row?.rollCallLaneId || lanes[0].id;
     return {
@@ -19588,7 +19755,7 @@ function rollCallPrintGroups(trial) {
     const fields = eventFieldsForTrial(trial);
     const lanes = rollCallLanesForTrial(trial);
     const grouping = document.getElementById('rollCallGrouping')?.value || 'selectedField';
-    const entries = [...(trial.entries || [])];
+    const entries = rollCallSheetEntries(trial);
     const makeGroup = (key, title, rows, showField, showLane) => ({ key, title, entries: rows, showField, showLane });
     if (grouping === 'all') {
         return [makeGroup('all', 'All Fields & Lanes', entries, fields.length > 1, lanes.length > 1)];
@@ -19651,7 +19818,7 @@ function rollCallColumns(trial, group, format) {
     if (group.showField) columns.push({ label: 'Field', value: (entry) => rollCallAssignmentForEntry(trial, entry).field.name });
     if (group.showLane) columns.push({ label: 'Lane', value: (entry) => rollCallAssignmentForEntry(trial, entry).lane.name });
     const showPayment = document.getElementById('rollCallShowPayment')?.checked ?? Boolean(trial.rollCallShowPayment);
-    if (showPayment) columns.push({ label: 'Payment', className: 'payment-column', value: (entry) => entry.paid ? 'Paid' : 'Unpaid' });
+    if (showPayment) columns.push({ label: 'Payment', className: 'payment-column', value: (entry) => entry.isAkcTest ? '' : (entry.paid ? 'Paid' : 'Unpaid') });
     columns.push({ label: 'Notes', value: (entry) => entryNeedsDocuments(entry) ? 'Documentation needed' : '' });
     return columns;
 }
@@ -21393,6 +21560,18 @@ function renderRows(tableId, rows, keys, options = {}) {
 
             if (options.actions === 'entries' || options.actions === 'hounds') {
                 td.append(edit);
+            }
+            if (options.actions === 'entries' && getSelectedTrial()?.preliminaryDraw && !getSelectedTrial()?.archivedAt) {
+                const redraw = document.createElement('button');
+                redraw.type = 'button';
+                redraw.className = 'text-button';
+                redraw.textContent = 'Update Draw';
+                redraw.title = 'Redraw only this dog’s affected stake or stakes from current checked-in entries.';
+                redraw.addEventListener('click', () => {
+                    switchTab('rollcall');
+                    redrawPreliminaryDrawForEntry(row.id);
+                });
+                td.append(redraw);
             }
             if (options.actions === 'entries' && entryDocumentLinks(row).length > 0) {
                 const docs = document.createElement('button');
@@ -24532,12 +24711,12 @@ async function importStagedJotformEntries() {
                 addedEntries += 1;
                 targetNames.add(trial.trialName || 'Untitled trial');
             });
-            return refreshRunPlanFromPremiumIfLoaded({
+            return refreshAkcTestRunPlan(refreshRunPlanFromPremiumIfLoaded({
                 ...trial,
                 entries,
                 akcTests,
                 updatedAt: new Date().toISOString(),
-            });
+            }));
         });
 
         selectedTrialId = target.id;

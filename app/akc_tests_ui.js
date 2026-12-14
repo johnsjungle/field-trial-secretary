@@ -15,11 +15,11 @@ function syncSelectedAkcTestsForTrials(targetTrialIds, hound, selectedRegistrati
             ? (trial.entries || []).find((row) => row.id === editedEntryId)
             : (trial.entries || []).find((row) => isSameEntry(row, hound, selectedRegistration, className));
         if (!entry) return trial;
-        return {
+        return refreshAkcTestRunPlan({
             ...trial,
             akcTests: window.AkcTests.syncLinked(trial.akcTests, entry, types, () => crypto.randomUUID()),
             updatedAt: new Date().toISOString(),
-        };
+        });
     });
 }
 
@@ -257,7 +257,7 @@ function saveAkcTest() {
     const records = existing
         ? (trial.akcTests || []).map((item) => item.id === existing.id ? record : item)
         : [...(trial.akcTests || []), record];
-    trials = trials.map((item) => item.id === trial.id ? { ...item, akcTests: window.AkcTests.sorted(records), updatedAt: now } : item);
+    trials = trials.map((item) => item.id === trial.id ? refreshAkcTestRunPlan({ ...item, akcTests: window.AkcTests.sorted(records), updatedAt: now }) : item);
     saveTrials();
     clearAkcTestForm();
     showMessage(message, existing ? 'JC/QC test entry updated.' : 'JC/QC test entry added.', 'success');
@@ -306,7 +306,7 @@ async function removeAkcTest(id) {
     if (!confirmed) return;
     const records = window.AkcTests.sorted((trial.akcTests || []).filter((item) => item.id !== id))
         .map((item, index) => ({ ...item, runOrder: index + 1 }));
-    trials = trials.map((item) => item.id === trial.id ? { ...item, akcTests: records, updatedAt: new Date().toISOString() } : item);
+    trials = trials.map((item) => item.id === trial.id ? refreshAkcTestRunPlan({ ...item, akcTests: records, updatedAt: new Date().toISOString() }) : item);
     saveTrials();
     if (editingAkcTestId === id) clearAkcTestForm();
     showMessage(document.getElementById('akcTestMessage'), 'JC/QC test entry removed.', 'success');

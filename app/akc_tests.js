@@ -40,6 +40,8 @@
             judgeName: text(source.judgeName),
             judgeNumber: text(source.judgeNumber),
             result: normalizeResult(source.result),
+            rollCallStatus: text(source.rollCallStatus),
+            rollCallNotes: text(source.rollCallNotes),
             partnerName: text(source.partnerName),
             partnerRegistrationNumber: text(source.partnerRegistrationNumber),
             partnerBreed: text(source.partnerBreed),
