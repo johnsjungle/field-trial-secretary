@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.13",
-  "releaseDate": "2026-12-13",
+  "version": "2026.12.15",
+  "releaseDate": "2026-12-15",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.13",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.15",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Adds JC/QC check-in and worker scheduling, scoped preliminary redraws, and consented shared courses for lone breed hounds."
+  "notes": "Keeps corrected hound identities current in trial paperwork and prints AKC or ASFA entry forms from the Entries page."
 }

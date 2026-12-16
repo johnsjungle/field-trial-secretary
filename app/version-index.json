@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "2026.12.15",
+      "date": "2026-12-15",
+      "channel": "stable",
+      "status": "pending",
+      "summary": "Keeps corrected hound identities current in trial paperwork and prints AKC or ASFA entry forms from the Entries page.",
+      "releaseUrl": "",
+      "downloads": {},
+      "readmeUrl": "",
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_2026.12.15.md"
+    },
+    {
       "version": "2026.12.13",
       "date": "2026-12-13",
       "channel": "stable",
