@@ -142,6 +142,7 @@ AKC_JUDGES_BOOK_TEMPLATE = APP_DIR / "templates" / "akc" / "JEBK01-817-Static.fi
 ENTRY_FORM_TEMPLATES = {
     "ASFA": APP_DIR / "templates" / "asfa" / "EF-A-Entry-Form-Rev-06-26.pdf",
     "ASFA_LCI": APP_DIR / "templates" / "asfa" / "EF-A-LCI-Entry-Form-Rev-08-24.pdf",
+    "AKC": APP_DIR / "templates" / "akc" / "LureCoursing-Entry-Form-ALR999-03-25.pdf",
 }
 SECRETARY_REPORT_TEMPLATES = {
     "ASFA": APP_DIR / "templates" / "asfa" / "REC-25-Field-Trial-Secretary-Report-Rev-08-26.pdf",
@@ -3437,10 +3438,12 @@ def generate_secretary_report_pdf(trial: dict, layout: dict | None = None) -> by
         return generate_akc_secretary_report_pdf(trial)
     return generate_asfa_secretary_report_pdf(trial, layout)
 
-def generate_asfa_entry_forms_pdf(trial: dict, entry_id: str = "", layout: dict | None = None, lci_layout: dict | None = None) -> bytes:
-    entries = first_time_entries_for_print(trial, entry_id)
+def generate_asfa_entry_forms_pdf(trial: dict, entry_id: str = "", layout: dict | None = None, lci_layout: dict | None = None, entry_override: dict | None = None) -> bytes:
+    entries = [entry_override] if entry_override is not None else (
+        [entry for entry in trial.get("entries") or [] if str(entry.get("id") or "") == entry_id]
+        if entry_id else first_time_entries_for_print(trial))
     if not entries:
-        raise ValueError("No first-time ASFA entries were found for entry forms.")
+        raise ValueError("No ASFA entries were found for entry forms.")
 
     writer = PdfWriter()
     regular_layout = asfa_entry_layout(layout)
@@ -3459,6 +3462,80 @@ def generate_asfa_entry_forms_pdf(trial: dict, entry_id: str = "", layout: dict 
     output = io.BytesIO()
     writer.write(output)
     return output.getvalue()
+
+
+def generate_akc_entry_form_pdf(trial: dict, entry: dict) -> bytes:
+    """Fill one official AKC entry form without adding or changing a trial entry."""
+    template_path = ENTRY_FORM_TEMPLATES["AKC"]
+    if not template_path.exists():
+        raise FileNotFoundError(f"AKC entry form template not found: {template_path}")
+    source = entry_form_source(trial, entry)
+    page = fresh_template_page(template_path)
+    page.pop("/Annots", None)
+    rects = _pdf_widget_rects(template_path)
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=(float(page.mediabox.width), float(page.mediabox.height)))
+    fields = {
+        "C ub": trial.get("clubName"),
+        "Date": trial_date_for_entry_form(trial),
+        "Event": trial_event_number(trial),
+        "Locat on": trial.get("siteName") or trial.get("location"),
+        "Breed": catalog_breed_label(source.get("breed")),
+        "Breeder": source.get("breeder"),
+        "AKC No": source.get("registrationNumber"),
+        "Date of B rth": source.get("dob"),
+        "Call Name": source.get("callName"),
+        "Sex": source.get("sex"),
+        "Full Name of Dog": source.get("registeredName"),
+        "S re": source.get("sire"),
+        "Dam": source.get("dam"),
+        "Actual Owners": source.get("owner"),
+        "Owner s Address": source.get("ownerAddress"),
+        "Handler Name": source.get("handler"),
+        "Tel": source.get("ownerPhone"),
+        "Email": source.get("ownerEmail"),
+    }
+    for field_name, value in fields.items():
+        _draw_text_in_pdf_rect(pdf, rects, field_name, value, 9)
+    _draw_text_in_pdf_rect(pdf, {"city": (14, 275, 246, 287)}, "city", source.get("ownerCity"), 9)
+    _draw_text_in_pdf_rect(pdf, {"state": (246, 275, 319, 287)}, "state", source.get("ownerState"), 9)
+    _draw_text_in_pdf_rect(pdf, {"zip": (319, 275, 380, 287)}, "zip", source.get("ownerPostalCode"), 9)
+    if "trial" in rects:
+        left, bottom, right, top = rects["trial"]
+        draw_check_mark(pdf, left + 1, bottom + 1)
+    registry = clean_text(source.get("registry"))
+    registration_type = clean_text(source.get("registrationType"))
+    registry_field = ("pal ilp no" if registration_type in {"PALILP", "PAL", "ILP"}
+                      else "foreign & list country" if registry and registry != "AKC"
+                      else "akc check box no")
+    if registry_field in rects:
+        left, bottom, right, top = rects[registry_field]
+        draw_check_mark(pdf, left + 1, bottom + 1)
+    stake = clean_text(entry.get("className") or entry.get("stake"))
+    stake_field = ("Open" if stake == "OPEN" else "Spec" if stake in {"SPECIAL", "SPECIALS", "FIELDCHAMPION", "FCH", "FC"}
+                   else "Veteran" if stake == "VETERAN" else "JC" if stake == "JC" else "QC" if stake == "QC" else "")
+    if stake_field in rects:
+        left, bottom, right, top = rects[stake_field]
+        draw_check_mark(pdf, left + 1, bottom + 1)
+    elif stake == "SINGLES":
+        pdf.setFont("Helvetica-Bold", 8)
+        pdf.drawString(110, 520, "Singles Stake")
+    if entry.get("ownerSeparationRequested") and "Please Separate My Entries" in rects:
+        left, bottom, right, top = rects["Please Separate My Entries"]
+        draw_check_mark(pdf, left + 1, bottom + 1)
+    pdf.save()
+    page.merge_page(PdfReader(io.BytesIO(buffer.getvalue())).pages[0])
+    writer = PdfWriter()
+    writer.add_page(page)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def generate_single_entry_form_pdf(trial: dict, entry: dict, layout: dict | None = None, lci_layout: dict | None = None) -> bytes:
+    if clean_text(trial.get("association")) == "AKC":
+        return generate_akc_entry_form_pdf(trial, entry)
+    return generate_asfa_entry_forms_pdf(trial, layout=layout, lci_layout=lci_layout, entry_override=entry)
 
 
 def build_test_paperwork_cover_pdf(association: str, section_names: list[str]) -> bytes:
@@ -3876,6 +3953,8 @@ def entry_registration_text(entry: dict) -> str:
 
 
 def entry_form_source(trial: dict, entry: dict) -> dict:
+    if entry.get("_draftEntryForm"):
+        return entry
     hound = master_hound_for_entry(trial, entry)
     if not hound:
         return entry
@@ -3902,9 +3981,9 @@ def entry_form_source(trial: dict, entry: dict) -> dict:
         "dam",
     ):
         value = hound.get(key)
-        if value not in (None, ""):
+        if source.get(key) in (None, "") and value not in (None, ""):
             source[key] = value
-    source["signatureName"] = hound.get("owner") or source.get("signatureName") or source.get("owner")
+    source["signatureName"] = source.get("signatureName") or source.get("owner") or hound.get("owner")
     return source
 
 
@@ -4381,7 +4460,7 @@ def asfa_record_rows(trial: dict, group: dict) -> list[dict]:
 
 
 def asfa_record_call_name(hound: dict, entry: dict, group: dict) -> str:
-    name = str(hound.get("callName") or hound.get("registeredName") or entry.get("callName") or entry.get("registeredName") or "Unnamed hound")
+    name = str(entry.get("callName") or entry.get("registeredName") or hound.get("callName") or hound.get("registeredName") or "Unnamed hound")
     if clean_text(group.get("breed")) == "SINGLES" or clean_text(group.get("stake")) == "SINGLES":
         breed = str(entry.get("breed") or hound.get("breed") or hound.get("entryBreed") or "").strip()
         display = breed_display_for_record(breed)
@@ -7851,6 +7930,20 @@ class FieldTrialSecretaryHandler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 self.send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
+        if parsed.path == "/api/entry-form":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                trial = payload.get("trial")
+                entry = payload.get("entry")
+                if not isinstance(trial, dict) or not isinstance(entry, dict):
+                    raise ValueError("A trial and one entry are required.")
+                pdf = generate_single_entry_form_pdf(trial, entry, payload.get("layout"), payload.get("lciLayout"))
+                self.send_pdf(pdf, "hound-entry-form.pdf")
+            except Exception as exc:
+                self.send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
         if parsed.path == "/api/asfa-entry-forms":
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)
@@ -8587,6 +8680,20 @@ class FieldTrialSecretaryHandler(SimpleHTTPRequestHandler):
                 )
                 association = str(trial.get("association") or "ASFA").upper()
                 self.send_pdf(pdf, f"{association.lower()}-record-sheet.pdf")
+            except Exception as exc:
+                self.send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if parsed.path == "/api/entry-form":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                trial = payload.get("trial")
+                entry = payload.get("entry")
+                if not isinstance(trial, dict) or not isinstance(entry, dict):
+                    raise ValueError("A trial and one entry are required.")
+                pdf = generate_single_entry_form_pdf(trial, entry, payload.get("layout"), payload.get("lciLayout"))
+                self.send_pdf(pdf, "hound-entry-form.pdf")
             except Exception as exc:
                 self.send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return

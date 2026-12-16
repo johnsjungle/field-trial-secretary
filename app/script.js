@@ -3866,7 +3866,15 @@ function printEntryFingerprint(trial, key) {
     const entries = ['rollCallSheet', 'workerSheet'].includes(key)
         ? rollCallSheetEntries(trial || {})
         : ((trial || {}).entries || []);
-    return entrySetupFingerprint(entries);
+    return JSON.stringify((entries || []).map((entry) => ({
+        id: entry.id || '',
+        callName: entry.callName || '',
+        registeredName: entry.registeredName || '',
+        owner: entry.owner || '',
+        registrationNumber: entry.registrationNumber || '',
+        breed: runGroupBreedForEntry(entry),
+        className: entry.className || entry.stake || '',
+    })).sort((a, b) => String(a.id).localeCompare(String(b.id))));
 }
 
 function printStatus(trial, key) {
@@ -9290,18 +9298,23 @@ const sheetQueueCollapseState = {
     finals: true,
 };
 
+function paperworkHoundSignature(hound) {
+    return [hound.entryId, hound.blanketColor, hound.callName, hound.registeredName,
+        hound.registrationNumber, hound.owner].map((value) => String(value || '')).join('~');
+}
+
 function prelimJudgeSheetPrintSignature(group, trial = {}) {
     const draw = group || {};
     const courses = Array.isArray(draw.courses) ? draw.courses : [];
     const courseSignature = courses.map((course) => {
         const hounds = Array.isArray(course.hounds) ? course.hounds : [];
-        return `${course.number || ''}:${hounds.map((hound) => `${hound.entryId || ''}-${hound.blanketColor || ''}`).join('|')}`;
+        return `${course.number || ''}:${hounds.map(paperworkHoundSignature).join('|')}`;
     }).join(';');
     const links = ((trial.preliminaryDraw || {}).sharedBreedCourses || []).filter((link) => link.hostGroupId === group.id);
     const sharedSignature = links.map((link) => {
         const source = ((trial.preliminaryDraw || {}).groups || []).find((item) => item.id === link.soloGroupId);
         const hound = (source?.courses || []).flatMap((course) => course.hounds || [])[0] || {};
-        return `${link.hostCourseId}:${hound.entryId || ''}-${hound.blanketColor || ''}`;
+        return `${link.hostCourseId}:${paperworkHoundSignature(hound)}`;
     }).join(';');
     return `${group && group.id ? group.id : ''}|${draw.createdAt || ''}|${courseSignature}|${sharedSignature}`;
 }
@@ -9311,7 +9324,7 @@ function finalsJudgeSheetPrintSignature(group) {
     const courses = Array.isArray(draw.courses) ? draw.courses : [];
     const courseSignature = courses.map((course) => {
         const hounds = Array.isArray(course.hounds) ? course.hounds : [];
-        return `${course.number || ''}:${hounds.map((hound) => `${hound.entryId || ''}-${hound.finalBlanketColor || hound.blanketColor || ''}`).join('|')}`;
+        return `${course.number || ''}:${hounds.map((hound) => `${paperworkHoundSignature(hound)}-${hound.finalBlanketColor || ''}`).join('|')}`;
     }).join(';');
     return `${group && group.id ? group.id : ''}|${draw.createdAt || ''}|${courseSignature}`;
 }
@@ -14502,6 +14515,44 @@ async function printAsfaEntryForms() {
         layout: getAsfaEntryLayout(),
         lciLayout: getAsfaLciEntryLayout(),
     }, message, `Created ${count} first-time ASFA entry form${count === 1 ? '' : 's'}.`, 'ASFA first-time entry forms could not be created.');
+}
+
+async function printEditedEntryForm() {
+    const trial = readForm();
+    const savedEntry = (trial.entries || []).find((entry) => entry.id === editingEntryId);
+    if (!savedEntry) {
+        showMessage(entryMessage, 'Edit an existing trial entry before printing its form.', 'warning');
+        return;
+    }
+    const fieldMap = {
+        callName: 'entryCallName', registeredName: 'entryRegName', breed: 'entryBreed',
+        className: 'entryClass', registrationNumber: 'entryRegNumber',
+        registry: 'entryRegistry', registrationType: 'entryRegType',
+        dob: 'entryDob', sex: 'entrySex', breeder: 'entryBreeder', sire: 'entrySire', dam: 'entryDam',
+        owner: 'entryOwner', ownerEmail: 'entryOwnerEmail', ownerPhone: 'entryOwnerPhone',
+        ownerAddress: 'entryOwnerAddress', ownerCity: 'entryOwnerCity',
+        ownerState: 'entryOwnerState', ownerPostalCode: 'entryOwnerPostalCode',
+        ownerCountry: 'entryOwnerCountry', handler: 'entryHandler',
+    };
+    const entry = { ...savedEntry, _draftEntryForm: true };
+    Object.entries(fieldMap).forEach(([key, id]) => { entry[key] = getFormValue(id); });
+    const selectedHound = getSelectedEntryHound();
+    const registrationChoice = parseRegistrationChoice(document.getElementById('entryRegistrationUsed')?.value, selectedHound);
+    if (selectedHound && registrationChoice.number
+        && clean(entry.registrationNumber) === clean(selectedHound.registrationNumber)
+        && clean(registrationChoice.number) !== clean(selectedHound.registrationNumber)) {
+        entry.registrationNumber = registrationChoice.number;
+        entry.registry = registrationChoice.registry;
+        entry.registrationType = registrationChoice.type;
+    }
+    entry.signatureName = entry.owner;
+    entry.ownerSeparationRequested = Boolean(document.getElementById('entryOwnerSeparation')?.checked);
+    await openTrialPdf('/api/entry-form', {
+        trial, entry,
+        layout: getAsfaEntryLayout(),
+        lciLayout: getAsfaLciEntryLayout(),
+    }, entryMessage, `Entry form created for ${entry.callName || entry.registeredName || 'this hound'}. Your edits are still unsaved.`,
+    'Entry form could not be created.');
 }
 
 async function printAsfaSecretaryReport() {
@@ -21972,7 +22023,7 @@ function addMasterHoundFromForm(source = 'master') {
 
     if (existing) {
         masterHounds = masterHounds.map((item) => item.id === hound.id ? hound : item);
-        updateTrialEntriesForHound(hound);
+        updateTrialEntriesForHound(hound, existing);
         editingHoundId = '';
         document.getElementById('addMasterHoundButton').textContent = 'Save Hound';
     } else {
@@ -22157,9 +22208,10 @@ function removeMasterHound(houndId) {
 }
 
 function updateTrialEntriesForHound(hound, previousHound = hound) {
-    trials = trials.map((trial) => ({
-        ...trial,
-        entries: (trial.entries || []).map((entry) => {
+    trials = trials.map((trial) => {
+        const updated = {
+            ...trial,
+            entries: (trial.entries || []).map((entry) => {
             if (entry.houndId !== hound.id) {
                 return entry;
             }
@@ -22183,18 +22235,50 @@ function updateTrialEntriesForHound(hound, previousHound = hound) {
                 ownerState: hound.ownerState ?? entry.ownerState ?? '',
                 ownerPostalCode: hound.ownerPostalCode ?? entry.ownerPostalCode ?? '',
                 ownerCountry: hound.ownerCountry ?? entry.ownerCountry ?? '',
+                signatureName: !entry.signatureName || clean(entry.signatureName) === clean(entry.owner)
+                    || clean(entry.signatureName) === clean(previousHound.owner)
+                    ? (hound.owner || '') : entry.signatureName,
                 registrationNumber: registration.number,
                 registry: registration.registry,
                 registrationType: registration.type,
                 registrationVerificationStatus: registration.verificationStatus,
             };
-        }),
-        akcTests: (trial.akcTests || []).map((record) => record.houndId === hound.id
+            }),
+            akcTests: (trial.akcTests || []).map((record) => record.houndId === hound.id
             ? { ...record, ...window.AkcTests.houndSnapshot(hound), updatedAt: new Date().toISOString() }
             : record),
-        updatedAt: new Date().toISOString(),
-    }));
+            updatedAt: new Date().toISOString(),
+        };
+        return syncPaperworkIdentityAfterEntryEdit(trial, updated);
+    });
     saveTrials();
+}
+
+function syncPaperworkIdentityAfterEntryEdit(previousTrial, updatedTrial) {
+    const entriesById = new Map((updatedTrial.entries || []).map((entry) => [entry.id, entry]));
+    const updateSnapshots = (value) => {
+        if (Array.isArray(value)) {
+            value.forEach(updateSnapshots);
+            return;
+        }
+        if (!value || typeof value !== 'object') return;
+        const entry = entriesById.get(value.entryId);
+        if (entry && ('callName' in value || 'registeredName' in value || 'registrationNumber' in value)) {
+            for (const key of ['callName', 'registeredName', 'registrationNumber', 'owner', 'ownerEmail', 'ownerPhone']) {
+                if (key in entry) value[key] = entry[key] || '';
+            }
+        }
+        Object.values(value).forEach(updateSnapshots);
+    };
+    updateSnapshots(updatedTrial.preliminaryDraw);
+    updateSnapshots(updatedTrial.bobRunoffs);
+    updateSnapshots(updatedTrial.scorebook?.bif);
+    if (previousTrial.runPlanEntriesFingerprint
+        && previousTrial.runPlanEntriesFingerprint === entrySetupFingerprint(previousTrial.entries || [])
+        && entryDrawFingerprint(previousTrial.entries || []) === entryDrawFingerprint(updatedTrial.entries || [])) {
+        updatedTrial.runPlanEntriesFingerprint = entrySetupFingerprint(updatedTrial.entries || []);
+    }
+    return updatedTrial;
 }
 
 function clearMasterHoundForm() {
@@ -22340,7 +22424,7 @@ async function addTrialEntry() {
 
         trials = trials.map((trial) => {
             if (trial.id === selectedTrialId) {
-                return refreshRunPlanFromPremiumIfLoaded({
+                const updatedTrial = refreshRunPlanFromPremiumIfLoaded({
                     ...trial,
                     entries: (trial.entries || []).map((row) => {
                         if (row.id !== editingEntryId) {
@@ -22360,6 +22444,7 @@ async function addTrialEntry() {
                     ownerSeparationReviewedAt: '',
                     updatedAt: new Date().toISOString(),
                 });
+                return syncPaperworkIdentityAfterEntryEdit(trial, updatedTrial);
             }
 
             if (!targetIds.includes(trial.id)) {
@@ -25132,6 +25217,12 @@ function editTrialEntry(entryId) {
     document.getElementById('entryOwnerSeparationGroup').value = entry.ownerSeparationGroup || '';
     toggleOwnerSeparationGroupField();
     renderEntryRegistrationOptions(getSelectedEntryHound());
+    const registrationUsed = document.getElementById('entryRegistrationUsed');
+    const selectedRegistrationOption = [...registrationUsed.options].find((option) => {
+        try { return clean(JSON.parse(option.value).number) === clean(entry.registrationNumber); }
+        catch { return false; }
+    });
+    if (selectedRegistrationOption) registrationUsed.value = selectedRegistrationOption.value;
     renderEntryHoundSearchStatus();
     document.getElementById('addEntryButton').textContent = 'Update Entry';
     switchTab('entries');
@@ -26751,6 +26842,7 @@ document.getElementById('cancelEntryEditButton').addEventListener('click', () =>
     clearEntryForm();
     showMessage(entryMessage, 'Entry edit canceled.', 'warning');
 });
+document.getElementById('printEntryFormButton')?.addEventListener('click', printEditedEntryForm);
 document.getElementById('eventFieldCount')?.addEventListener('change', () => {
     resizeOperationalSetup('eventFieldCount', 'eventFieldNames', 'field', 'Field');
     saveOperationalSetupFromControls();
