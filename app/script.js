@@ -2774,6 +2774,9 @@ function readForm() {
     data.secretarySignatureDocument = existing && existing.secretarySignatureDocument
         ? existing.secretarySignatureDocument
         : null;
+    data.akcTestSignedDocuments = existing && Array.isArray(existing.akcTestSignedDocuments)
+        ? existing.akcTestSignedDocuments
+        : [];
     data.id = cleanTrialId(data.trialId) || (existing && cleanTrialId(existing.id)) || crypto.randomUUID();
     data.trialId = data.id;
     data.updatedAt = new Date().toISOString();

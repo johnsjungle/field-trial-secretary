@@ -3434,7 +3434,12 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
     reader = PdfReader(str(template_path))
     writer = PdfWriter()
     writer.clone_document_from_reader(reader)
-    writer.update_page_form_field_values(writer.pages[0], fields, auto_regenerate=False, flatten=True)
+    # The location widget in some JFSEC2 viewer combinations does not render
+    # its appearance stream reliably, so draw the value directly on the line.
+    form_fields = {key: value for key, value in fields.items() if key != "text_location"}
+    writer.update_page_form_field_values(writer.pages[0], form_fields, auto_regenerate=False, flatten=True)
+    location_overlay = build_akc_secretary_location_overlay(location)
+    writer.pages[0].merge_page(PdfReader(io.BytesIO(location_overlay)).pages[0])
     signature_document = read_entry_document((trial.get("secretarySignatureDocument") or {}).get("id"))
     signature_overlay = build_akc_secretary_signature_overlay(
         signature_document,
@@ -3469,6 +3474,16 @@ def build_akc_secretary_signature_overlay(document: dict, secretary_name: str = 
     elif secretary_name:
         pdf.setFont("Helvetica", 10)
         pdf.drawString(305, 181, secretary_name)
+    pdf.save()
+    return buffer.getvalue()
+
+
+def build_akc_secretary_location_overlay(location: str) -> bytes:
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=letter)
+    if location:
+        pdf.setFont("Helvetica", 9)
+        pdf.drawString(124, 551, safe_text(location, 100))
     pdf.save()
     return buffer.getvalue()
 
