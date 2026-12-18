@@ -3067,6 +3067,14 @@ def generate_akc_record_sheet_pdf(
         test_reader = PdfReader(io.BytesIO(generate_akc_test_record_sheet_pdf(trial)))
         for test_page in test_reader.pages:
             final_writer.add_page(test_page)
+        # Follow the generated JC/QC judge-signature sheets with any signed
+        # forms uploaded for the individual test entries.
+        for record in trial.get("akcTests") or []:
+            signed = record.get("signedDocument") if isinstance(record, dict) else None
+            document_id = signed.get("id") if isinstance(signed, dict) else ""
+            document = read_entry_document(document_id) if document_id else None
+            if document:
+                append_document_to_writer(final_writer, document)
     rows_per_page = 12  # JERSC3 has 12 hound rows per page
 
     for group in groups:
