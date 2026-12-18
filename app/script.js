@@ -25349,11 +25349,11 @@ function addMasterJudgeFromForm(source = 'master') {
         name: document.getElementById(source === 'master' ? 'masterJudgeName' : 'judgeName').value.trim(),
         number: document.getElementById(source === 'master' ? 'masterJudgeNumber' : 'judgeNumber').value.trim(),
         email: source === 'master' ? document.getElementById('masterJudgeEmail').value.trim() : '',
-        phone: source === 'master' ? document.getElementById('masterJudgePhone').value.trim() : '',
-        address: source === 'master' ? document.getElementById('masterJudgeAddress').value.trim() : '',
-        city: source === 'master' ? document.getElementById('masterJudgeCity').value.trim() : '',
-        state: source === 'master' ? document.getElementById('masterJudgeState').value.trim().toUpperCase() : '',
-        postalCode: source === 'master' ? document.getElementById('masterJudgePostalCode').value.trim() : '',
+        phone: document.getElementById(source === 'master' ? 'masterJudgePhone' : 'judgePhone').value.trim(),
+        address: document.getElementById(source === 'master' ? 'masterJudgeAddress' : 'judgeAddress').value.trim(),
+        city: document.getElementById(source === 'master' ? 'masterJudgeCity' : 'judgeCity').value.trim(),
+        state: document.getElementById(source === 'master' ? 'masterJudgeState' : 'judgeState').value.trim().toUpperCase(),
+        postalCode: document.getElementById(source === 'master' ? 'masterJudgePostalCode' : 'judgePostalCode').value.trim(),
         createdAt: new Date().toISOString(),
     };
 
@@ -25508,7 +25508,7 @@ function editTrialJudge(rowId) {
     const trial = getSelectedTrial();
     const judge = (trial?.judges || []).find((item) => item.id === rowId);
     if (!judge) return showMessage(masterJudgeMessage, 'Trial judge assignment not found.', 'warning');
-    const values = { judgeName: judge.name || '', judgeNumber: judge.number || '', judgeAssignment: judge.assignment || '' };
+    const values = { judgeName: judge.name || '', judgeNumber: judge.number || '', judgePhone: judge.phone || '', judgeAddress: judge.address || '', judgeCity: judge.city || '', judgeState: judge.state || '', judgePostalCode: judge.postalCode || '', judgeAssignment: judge.assignment || '' };
     Object.entries(values).forEach(([id, value]) => { const el = document.getElementById(id); if (el) el.value = value; });
     const button = document.getElementById('addJudgeButton');
     if (button) { button.dataset.editingJudgeId = rowId; button.textContent = 'Update Judge'; }
@@ -25577,12 +25577,12 @@ function addTrialJudge() {
     const editingId = document.getElementById('addJudgeButton')?.dataset.editingJudgeId || '';
     if (editingId) {
         trial.judges = judges.map((row) => row.id === editingId
-            ? { ...row, judgeId: judge.id, name: judge.name, number: judge.number, assignment }
+            ? { ...row, judgeId: judge.id, name: judge.name, number: judge.number, phone: judge.phone, address: judge.address, city: judge.city, state: judge.state, postalCode: judge.postalCode, assignment }
             : row);
         upsertTrial(trial);
         delete document.getElementById('addJudgeButton').dataset.editingJudgeId;
         document.getElementById('addJudgeButton').textContent = 'Add Judge';
-        clearValues(['judgeSearch', 'judgeName', 'judgeNumber', 'judgeAssignment']);
+        clearValues(['judgeSearch', 'judgeName', 'judgeNumber', 'judgePhone', 'judgeAddress', 'judgeCity', 'judgeState', 'judgePostalCode', 'judgeAssignment']);
         showMessage(formMessage, 'Trial judge updated.', 'success');
         render();
         return;
@@ -25598,10 +25598,15 @@ function addTrialJudge() {
         judgeId: judge.id,
         name: judge.name,
         number: judge.number,
+        phone: judge.phone,
+        address: judge.address,
+        city: judge.city,
+        state: judge.state,
+        postalCode: judge.postalCode,
         assignment,
     }];
     upsertTrial(trial);
-    clearValues(['judgeSearch', 'judgeName', 'judgeNumber', 'judgeAssignment']);
+    clearValues(['judgeSearch', 'judgeName', 'judgeNumber', 'judgePhone', 'judgeAddress', 'judgeCity', 'judgeState', 'judgePostalCode', 'judgeAssignment']);
     showMessage(formMessage, 'Judge assigned to trial.', 'success');
     render();
 }
