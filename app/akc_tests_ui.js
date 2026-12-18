@@ -337,8 +337,8 @@ async function printAkcTestSheet() {
         '/api/akc-test-record-sheet',
         { trial },
         document.getElementById('akcTestMessage'),
-        'JC/QC record sheet opened.',
-        'Could not create the JC/QC record sheet.'
+        'JC/QC judge-signature forms opened.',
+        'Could not create the JC/QC judge-signature forms.'
     );
 }
 

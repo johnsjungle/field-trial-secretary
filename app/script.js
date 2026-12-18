@@ -21795,6 +21795,9 @@ function renderRows(tableId, rows, keys, options = {}) {
                 if (options.actions === 'hounds') {
                     editMasterHound(row.id);
                 }
+                if (options.actions === 'trialJudges') {
+                    editTrialJudge(row.id);
+                }
             });
 
             const remove = document.createElement('button');
@@ -21822,7 +21825,7 @@ function renderRows(tableId, rows, keys, options = {}) {
                 }
             });
 
-            if (options.actions === 'entries' || options.actions === 'hounds') {
+            if (options.actions === 'entries' || options.actions === 'hounds' || options.actions === 'trialJudges') {
                 td.append(edit);
             }
             if (options.actions === 'entries' && getSelectedTrial()?.preliminaryDraw && !getSelectedTrial()?.archivedAt) {
@@ -25501,6 +25504,17 @@ async function removeTrialJudge(rowId) {
     render();
 }
 
+function editTrialJudge(rowId) {
+    const trial = getSelectedTrial();
+    const judge = (trial?.judges || []).find((item) => item.id === rowId);
+    if (!judge) return showMessage(masterJudgeMessage, 'Trial judge assignment not found.', 'warning');
+    const values = { judgeName: judge.name || '', judgeNumber: judge.number || '', judgeAssignment: judge.assignment || '' };
+    Object.entries(values).forEach(([id, value]) => { const el = document.getElementById(id); if (el) el.value = value; });
+    const button = document.getElementById('addJudgeButton');
+    if (button) { button.dataset.editingJudgeId = rowId; button.textContent = 'Update Judge'; }
+    showMessage(masterJudgeMessage, `Editing ${judge.name || 'trial judge'}. Update the fields and save.`, 'warning');
+}
+
 async function removeTrialWorker(rowId) {
     const trial = getSelectedTrial();
     const worker = (trial?.workers || []).find((item) => item.id === rowId);
@@ -25560,6 +25574,19 @@ function addTrialJudge() {
 
     const assignment = document.getElementById('judgeAssignment').value.trim();
     const judges = Array.isArray(trial.judges) ? trial.judges : [];
+    const editingId = document.getElementById('addJudgeButton')?.dataset.editingJudgeId || '';
+    if (editingId) {
+        trial.judges = judges.map((row) => row.id === editingId
+            ? { ...row, judgeId: judge.id, name: judge.name, number: judge.number, assignment }
+            : row);
+        upsertTrial(trial);
+        delete document.getElementById('addJudgeButton').dataset.editingJudgeId;
+        document.getElementById('addJudgeButton').textContent = 'Add Judge';
+        clearValues(['judgeSearch', 'judgeName', 'judgeNumber', 'judgeAssignment']);
+        showMessage(formMessage, 'Trial judge updated.', 'success');
+        render();
+        return;
+    }
     const duplicate = judges.find((row) => row.judgeId === judge.id && row.assignment === assignment);
     if (duplicate) {
         showMessage(formMessage, 'That judge is already assigned to this trial with that assignment.', 'warning');
