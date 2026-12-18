@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "2026.12.17",
+      "date": "2026-12-17",
+      "channel": "stable",
+      "status": "pending",
+      "summary": "Adds one signed JC/QC form per judge group to AKC paperwork packets, plus AKC secretary and judge record improvements.",
+      "releaseUrl": "",
+      "downloads": {},
+      "readmeUrl": "",
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_2026.12.17.md"
+    },
+    {
       "version": "2026.12.15",
       "date": "2026-12-15",
       "channel": "stable",
