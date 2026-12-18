@@ -3348,7 +3348,10 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
             return text
 
     entries = trial.get("entries") if isinstance(trial.get("entries"), list) else []
-    entry_count = len(entries)
+    # JC/QC test entries are separately chargeable AKC entries and must be
+    # included in the payment count on the Event Secretary Report.
+    test_entries = trial.get("akcTests") if isinstance(trial.get("akcTests"), list) else []
+    entry_count = len(entries) + len(test_entries)
     service_fee = entry_count * 4.50
     location = ", ".join(
         value for value in [
@@ -3412,6 +3415,7 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
         "committee_info_line2": safe_text(committee_lines[1], 100),
         "committee_info_line3": safe_text(committee_lines[2], 100),
         "date_signed": datetime.now().strftime("%m/%d/%Y"),
+        "signature_name": safe_text(trial.get("secretaryName") or "", 60),
         "Telephone": safe_text(trial.get("secretaryPhone") or "", 30),
         "Email": safe_text(trial.get("secretaryEmail") or "", 80),
     }

@@ -951,6 +951,7 @@ const fields = [
     'rollCallAt',
     'secretaryName',
     'secretaryEmail',
+    'secretaryPhone',
     'akcSecretaryMisconduct',
     'akcSecretaryJudgesChanged',
     'akcSecretaryJudgeChangeNotes',
@@ -6682,15 +6683,36 @@ function renderMasterJudgeDirectory() {
         assign.className = 'text-button';
         assign.textContent = 'Add To Trial';
         assign.addEventListener('click', () => addDirectoryJudgeToTrial(judge.id));
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'text-button';
+        edit.textContent = 'Edit';
+        edit.addEventListener('click', () => editMasterJudge(judge.id));
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'text-button danger';
         remove.textContent = 'Remove';
         remove.addEventListener('click', () => removeMasterJudge(judge.id));
-        actionsCell.append(assign, remove);
+        actionsCell.append(assign, edit, remove);
         row.appendChild(actionsCell);
         body.appendChild(row);
     });
+}
+
+function editMasterJudge(judgeId) {
+    const judge = masterJudges.find((item) => item.id === judgeId);
+    if (!judge) return showMessage(masterJudgeMessage, 'Judge record not found.', 'warning');
+    const values = {
+        masterJudgeName: judge.name || '', masterJudgeNumber: judge.number || '',
+        masterJudgeEmail: judge.email || (judge.emails || [])[0] || '',
+        masterJudgePhone: judge.phone || (judge.phones || [])[0] || '',
+        masterJudgeAddress: judge.address || '', masterJudgeCity: judge.city || '',
+        masterJudgeState: judge.state || '', masterJudgePostalCode: judge.postalCode || '',
+    };
+    Object.entries(values).forEach(([id, value]) => { const el = document.getElementById(id); if (el) el.value = value; });
+    const button = document.getElementById('addMasterJudgeButton');
+    if (button) { button.dataset.editingJudgeId = judge.id; button.textContent = 'Update Judge'; }
+    showMessage(masterJudgeMessage, `Editing ${judge.name || 'judge'}. Update the fields and save.`, 'warning');
 }
 
 function addDirectoryJudgeToTrial(judgeId) {
@@ -25317,12 +25339,18 @@ function removeTrialEntry(entryId) {
 }
 
 function addMasterJudgeFromForm(source = 'master') {
+    const button = document.getElementById('addMasterJudgeButton');
+    const editingId = source === 'master' ? (button?.dataset.editingJudgeId || '') : '';
     const judge = {
-        id: crypto.randomUUID(),
+        id: editingId || crypto.randomUUID(),
         name: document.getElementById(source === 'master' ? 'masterJudgeName' : 'judgeName').value.trim(),
         number: document.getElementById(source === 'master' ? 'masterJudgeNumber' : 'judgeNumber').value.trim(),
         email: source === 'master' ? document.getElementById('masterJudgeEmail').value.trim() : '',
         phone: source === 'master' ? document.getElementById('masterJudgePhone').value.trim() : '',
+        address: source === 'master' ? document.getElementById('masterJudgeAddress').value.trim() : '',
+        city: source === 'master' ? document.getElementById('masterJudgeCity').value.trim() : '',
+        state: source === 'master' ? document.getElementById('masterJudgeState').value.trim().toUpperCase() : '',
+        postalCode: source === 'master' ? document.getElementById('masterJudgePostalCode').value.trim() : '',
         createdAt: new Date().toISOString(),
     };
 
@@ -25331,18 +25359,19 @@ function addMasterJudgeFromForm(source = 'master') {
         return null;
     }
 
-    const duplicate = masterJudges.find((item) => {
-        return clean(item.number) && clean(item.number) === clean(judge.number)
-            || clean(item.name) === clean(judge.name);
-    });
+    const duplicate = masterJudges.find((item) => item.id !== editingId && (
+        (clean(item.number) && clean(item.number) === clean(judge.number))
+            || clean(item.name) === clean(judge.name)
+    ));
 
     if (duplicate) {
         showMessage(source === 'master' ? masterJudgeMessage : formMessage, 'That judge is already in the judge database.', 'warning');
         return duplicate;
     }
 
-    masterJudges.unshift(judge);
+    masterJudges = editingId ? masterJudges.map((item) => item.id === editingId ? { ...item, ...judge } : item) : [judge, ...masterJudges];
     saveMasterJudges();
+    if (button) { delete button.dataset.editingJudgeId; button.textContent = 'Save Judge'; }
     showMessage(source === 'master' ? masterJudgeMessage : formMessage, 'Judge saved to the database.', 'success');
     return judge;
 }
@@ -26724,7 +26753,7 @@ document.getElementById('importAsfaHoundsButton').addEventListener('click', impo
 document.getElementById('addMasterJudgeButton').addEventListener('click', () => {
     const judge = addMasterJudgeFromForm('master');
     if (judge) {
-        clearValues(['masterJudgeName', 'masterJudgeNumber', 'masterJudgeEmail', 'masterJudgePhone']);
+        clearValues(['masterJudgeName', 'masterJudgeNumber', 'masterJudgeEmail', 'masterJudgePhone', 'masterJudgeAddress', 'masterJudgeCity', 'masterJudgeState', 'masterJudgePostalCode']);
         render();
     }
 });
