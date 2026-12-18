@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.18",
-  "releaseDate": "2026-12-18",
+  "version": "2026.12.19",
+  "releaseDate": "2026-12-19",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.18",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.19",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Fills AKC event location details and places an uploaded secretary signature on the Event Secretary Report."
+  "notes": "Keeps AKC event location and signed JC/QC attachments in generated submission packets."
 }
