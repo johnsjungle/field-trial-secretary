@@ -3360,9 +3360,13 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
     test_entries = trial.get("akcTests") if isinstance(trial.get("akcTests"), list) else []
     entry_count = len(entries) + len(test_entries)
     service_fee = entry_count * 4.50
+    # Trials created by older releases/imports may use siteName/location fields,
+    # while current setup uses the explicit location* fields.  Keep all of
+    # those values available on the official AKC location line.
     location = ", ".join(
         value for value in [
-            str(trial.get("locationName") or "").strip(),
+            str(trial.get("locationName") or trial.get("siteName") or trial.get("location") or "").strip(),
+            str(trial.get("locationAddress") or trial.get("siteAddress") or "").strip(),
             str(trial.get("locationCity") or trial.get("nearestCity") or "").strip(),
             str(trial.get("locationState") or "").strip(),
         ] if value
@@ -3431,6 +3435,12 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
     writer = PdfWriter()
     writer.clone_document_from_reader(reader)
     writer.update_page_form_field_values(writer.pages[0], fields, auto_regenerate=False, flatten=True)
+    signature_document = read_entry_document((trial.get("secretarySignatureDocument") or {}).get("id"))
+    signature_overlay = build_akc_secretary_signature_overlay(
+        signature_document,
+        str(trial.get("secretaryName") or "").strip(),
+    )
+    writer.pages[0].merge_page(PdfReader(io.BytesIO(signature_overlay)).pages[0])
     selected_checkboxes = [name for name, value in fields.items() if value == "/Yes"]
     checkbox_overlay = PdfReader(io.BytesIO(build_akc_secretary_checkbox_overlay(template_path, selected_checkboxes))).pages[0]
     writer.pages[0].merge_page(checkbox_overlay)
@@ -3441,6 +3451,26 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
     output = io.BytesIO()
     writer.write(output)
     return output.getvalue()
+
+
+def build_akc_secretary_signature_overlay(document: dict, secretary_name: str = "") -> bytes:
+    """Place an uploaded handwritten signature on the AKC secretary report."""
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=letter)
+    content = document.get("content") if document else b""
+    if content:
+        image = ImageReader(io.BytesIO(content))
+        image_width, image_height = image.getSize()
+        # The signature line on JFSEC2 is approximately x=300..480, y=170..195.
+        max_width, max_height = 175, 28
+        scale = min(max_width / image_width, max_height / image_height)
+        width, height = image_width * scale, image_height * scale
+        pdf.drawImage(image, 300, 174, width=width, height=height, preserveAspectRatio=True, mask="auto")
+    elif secretary_name:
+        pdf.setFont("Helvetica", 10)
+        pdf.drawString(305, 181, secretary_name)
+    pdf.save()
+    return buffer.getvalue()
 
 
 def generate_secretary_report_pdf(trial: dict, layout: dict | None = None) -> bytes:

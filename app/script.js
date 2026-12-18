@@ -2757,6 +2757,13 @@ function readForm() {
     data.rulesetVersion = profile.rulesetVersion;
     if (!profile.lciAllowed) data.lciOffered = false;
     const existing = getSelectedTrial();
+    // Preserve location values from trials imported by older releases.
+    if (existing) {
+        data.locationName = data.locationName || existing.siteName || existing.location || '';
+        data.locationAddress = data.locationAddress || existing.siteAddress || '';
+        data.locationCity = data.locationCity || existing.locationCity || existing.nearestCity || '';
+        data.locationState = data.locationState || existing.locationState || '';
+    }
     const answerOverrides = existing && existing.secretaryAnswerOverrides && typeof existing.secretaryAnswerOverrides === 'object'
         ? { ...existing.secretaryAnswerOverrides }
         : {};
@@ -2764,6 +2771,9 @@ function readForm() {
         data[field] = answerOverrides[field] || '';
     });
     data.secretaryAnswerOverrides = answerOverrides;
+    data.secretarySignatureDocument = existing && existing.secretarySignatureDocument
+        ? existing.secretarySignatureDocument
+        : null;
     data.id = cleanTrialId(data.trialId) || (existing && cleanTrialId(existing.id)) || crypto.randomUUID();
     data.trialId = data.id;
     data.updatedAt = new Date().toISOString();
@@ -2874,7 +2884,17 @@ function writeForm(trial) {
     renderRunoffBoard(trial || {});
     renderBifBieCheck(trial || {});
     renderSecretaryFeeSummary(trial || {});
+    renderSecretarySignatureStatus(trial || {});
     renderAdminTools();
+}
+
+function renderSecretarySignatureStatus(trial) {
+    const status = document.getElementById('secretarySignatureStatus');
+    if (!status) return;
+    const documentInfo = trial && trial.secretarySignatureDocument;
+    status.textContent = documentInfo?.fileName
+        ? `Uploaded: ${documentInfo.fileName}. It will be placed on the AKC secretary report.`
+        : 'If no image is uploaded, the secretary name is printed on the signature line.';
 }
 
 function secretarySuggestedAnswers(trial) {
@@ -26234,6 +26254,8 @@ function renderWrapUpPages() {
             ? 'The report also fills the club, event dates and number, location, entry count, $4.50 AKC recording fee, secretary contact information, and signature date from the active trial.'
             : 'The report also fills club, region, chair, secretary email, trial date, location, entry counts, and calculated ASFA fees from the active trial.';
     }
+    const signaturePanel = document.getElementById('secretarySignatureUploadPanel');
+    if (signaturePanel) signaturePanel.hidden = !isAkc;
 
     const recHeading = document.getElementById('recordPacketHeading');
     const recDesc = document.getElementById('recordPacketDesc');
@@ -26996,6 +27018,24 @@ document.getElementById('printRibbonReportButton')?.addEventListener('click', pr
 document.getElementById('printAsfaEntryFormsButton')?.addEventListener('click', printAsfaEntryForms);
 document.getElementById('printAsfaRecordPacketButton')?.addEventListener('click', printAsfaRecordPacket);
 document.getElementById('printAsfaSecretaryReportButton')?.addEventListener('click', printAsfaSecretaryReport);
+document.getElementById('secretarySignatureFile')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const message = wrapUpSecretaryMessage || wrapUpMessage || mainResultsMessage;
+    try {
+        const documentInfo = await uploadEntryDocumentFile(file, 'AKC event secretary signature');
+        const trial = readForm();
+        trial.secretarySignatureDocument = documentInfo;
+        upsertTrial(trial);
+        saveTrials();
+        render();
+        showMessage(message, 'Secretary signature uploaded and saved for this trial.', 'success');
+    } catch (error) {
+        showMessage(message, error.message || 'Secretary signature could not be uploaded.', 'error');
+    } finally {
+        event.target.value = '';
+    }
+});
 document.getElementById('markPaperworkSubmittedButton')?.addEventListener('click', markPaperworkSubmitted);
 document.getElementById('createFinalArchiveButton')?.addEventListener('click', createFinalTrialArchive);
 document.getElementById('unlockArchivedTrialButton')?.addEventListener('click', unlockArchivedTrial);
