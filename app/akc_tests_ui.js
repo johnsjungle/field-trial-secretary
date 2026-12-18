@@ -96,6 +96,28 @@ function renderAkcTests(trial) {
         });
     }
 
+    const signedList = document.getElementById('akcTestSignedFormsList');
+    if (signedList) {
+        signedList.replaceChildren();
+        const judgeNames = [...new Set(records.map((record) => [record.judgeName, record.judgeNumber].filter(Boolean).join(' #') || 'Judge not assigned'))];
+        judgeNames.forEach((judgeName) => {
+            const current = (trial.akcTestSignedDocuments || []).find((item) => item.judgeName === judgeName);
+            const row = document.createElement('div');
+            row.className = 'inline-entry';
+            const label = document.createElement('strong');
+            label.textContent = judgeName;
+            const upload = document.createElement('label');
+            upload.className = 'secondary small file-button';
+            upload.textContent = current?.document?.fileName ? 'Replace Signed Form' : 'Add Signed Form';
+            const input = document.createElement('input');
+            input.type = 'file'; input.accept = 'application/pdf,.pdf,image/*'; input.hidden = true;
+            input.addEventListener('change', () => { const file = input.files?.[0]; if (file) uploadSignedAkcJudgeForm(judgeName, file); });
+            upload.appendChild(input); row.append(label, upload);
+            if (current?.document?.fileName) { const note = document.createElement('small'); note.textContent = `Attached: ${current.document.fileName}`; row.appendChild(note); }
+            signedList.appendChild(row);
+        });
+    }
+
     const tbody = document.getElementById('akcTestsTable');
     if (tbody) {
         tbody.replaceChildren();
@@ -150,24 +172,6 @@ function renderAkcTests(trial) {
             remove.disabled = Boolean(trial.archivedAt);
             remove.addEventListener('click', () => removeAkcTest(record.id));
             actions.append(edit);
-            const upload = document.createElement('label');
-            upload.className = 'secondary small file-button';
-            upload.textContent = record.signedDocument?.fileName ? 'Replace Signed Form' : 'Add Signed Form';
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.accept = 'application/pdf,.pdf,image/*';
-            input.hidden = true;
-            input.addEventListener('change', () => {
-                const file = input.files?.[0];
-                if (file) uploadSignedAkcTestForm(record.id, file);
-            });
-            upload.appendChild(input);
-            actions.append(upload);
-            if (record.signedDocument?.fileName) {
-                const status = document.createElement('small');
-                status.textContent = `Signed: ${record.signedDocument.fileName}`;
-                actions.append(status);
-            }
             if (record.testType === 'QC' && !['fail', 'scratch'].includes(record.result)) {
                 const certificate = document.createElement('button');
                 certificate.type = 'button';
@@ -186,17 +190,16 @@ function renderAkcTests(trial) {
     toggleAkcQcFields();
 }
 
-async function uploadSignedAkcTestForm(testId, file) {
+async function uploadSignedAkcJudgeForm(judgeName, file) {
     const trial = getSelectedTrial();
     if (!trial || trial.archivedAt) return;
     const message = document.getElementById('akcTestMessage');
     try {
         if (!isLocalServerMode()) throw new Error('Signed form uploads require the installed app or SQLite/server mode.');
         const documentInfo = await uploadEntryDocumentFile(file, 'Signed JC/QC judge form');
-        const records = (trial.akcTests || []).map((record) => record.id === testId
-            ? { ...record, signedDocument: { ...documentInfo, documentType: 'signed-jc-qc' }, updatedAt: new Date().toISOString() }
-            : record);
-        trials = trials.map((item) => item.id === trial.id ? { ...item, akcTests: records, updatedAt: new Date().toISOString() } : item);
+        const signedDocuments = (trial.akcTestSignedDocuments || []).filter((item) => item.judgeName !== judgeName);
+        signedDocuments.push({ judgeName, document: { ...documentInfo, documentType: 'signed-jc-qc' } });
+        trials = trials.map((item) => item.id === trial.id ? { ...item, akcTestSignedDocuments: signedDocuments, updatedAt: new Date().toISOString() } : item);
         saveTrials();
         showMessage(message, 'Signed JC/QC form was attached to this test entry.', 'success');
         render();
