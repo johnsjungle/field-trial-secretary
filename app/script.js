@@ -25397,6 +25397,17 @@ function addMasterJudgeFromForm(source = 'master') {
 
     masterJudges = editingId ? masterJudges.map((item) => item.id === editingId ? { ...item, ...judge } : item) : [judge, ...masterJudges];
     saveMasterJudges();
+    if (source === 'master' && editingId) {
+        trials = trials.map((trial) => {
+            const judges = (trial.judges || []).map((row) => row.judgeId === editingId
+                ? { ...row, name: judge.name, number: judge.number, phone: judge.phone, address: judge.address, city: judge.city, state: judge.state, postalCode: judge.postalCode }
+                : row);
+            return JSON.stringify(judges) === JSON.stringify(trial.judges || [])
+                ? trial
+                : { ...trial, judges, updatedAt: new Date().toISOString() };
+        });
+        saveTrials();
+    }
     if (button) { delete button.dataset.editingJudgeId; button.textContent = 'Save Judge'; }
     showMessage(source === 'master' ? masterJudgeMessage : formMessage, 'Judge saved to the database.', 'success');
     return judge;
@@ -25578,16 +25589,6 @@ async function removeTrialWorker(rowId) {
 }
 
 function addTrialJudge() {
-    let judge = findJudgeFromSearch();
-
-    if (!judge) {
-        judge = addMasterJudgeFromForm('trial');
-    }
-
-    if (!judge) {
-        return;
-    }
-
     const trial = readForm();
     const problem = validateTrialBasics(trial);
     if (problem) {
@@ -25598,6 +25599,31 @@ function addTrialJudge() {
     const assignment = document.getElementById('judgeAssignment').value.trim();
     const judges = Array.isArray(trial.judges) ? trial.judges : [];
     const editingId = document.getElementById('addJudgeButton')?.dataset.editingJudgeId || '';
+    let judge = editingId ? null : findJudgeFromSearch();
+    if (!judge && editingId) {
+        const existingRow = judges.find((row) => row.id === editingId);
+        judge = {
+            id: existingRow?.judgeId || crypto.randomUUID(),
+            name: document.getElementById('judgeName').value.trim(),
+            number: document.getElementById('judgeNumber').value.trim(),
+            phone: document.getElementById('judgePhone').value.trim(),
+            address: document.getElementById('judgeAddress').value.trim(),
+            city: document.getElementById('judgeCity').value.trim(),
+            state: document.getElementById('judgeState').value.trim().toUpperCase(),
+            postalCode: document.getElementById('judgePostalCode').value.trim(),
+        };
+        if (!judge.name) {
+            showMessage(formMessage, 'Judge name is required.', 'warning');
+            return;
+        }
+        const masterIndex = masterJudges.findIndex((item) => item.id === judge.id);
+        if (masterIndex >= 0) {
+            masterJudges = masterJudges.map((item) => item.id === judge.id ? { ...item, ...judge } : item);
+            saveMasterJudges();
+        }
+    }
+    if (!judge) judge = addMasterJudgeFromForm('trial');
+    if (!judge) return;
     if (editingId) {
         trial.judges = judges.map((row) => row.id === editingId
             ? { ...row, judgeId: judge.id, name: judge.name, number: judge.number, phone: judge.phone, address: judge.address, city: judge.city, state: judge.state, postalCode: judge.postalCode, assignment }
