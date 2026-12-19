@@ -113,7 +113,17 @@ function renderAkcTests(trial) {
             input.type = 'file'; input.accept = 'application/pdf,.pdf,image/*'; input.hidden = true;
             input.addEventListener('change', () => { const file = input.files?.[0]; if (file) uploadSignedAkcJudgeForm(judgeName, file); });
             upload.appendChild(input); row.append(label, upload);
-            if (current?.document?.fileName) { const note = document.createElement('small'); note.textContent = `Attached: ${current.document.fileName}`; row.appendChild(note); }
+            if (current?.document?.fileName) {
+                const note = document.createElement('small');
+                note.textContent = `Attached: ${current.document.fileName}`;
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'danger small';
+                remove.textContent = 'Remove';
+                remove.disabled = Boolean(trial.archivedAt);
+                remove.addEventListener('click', () => removeSignedAkcJudgeForm(judgeName));
+                row.append(note, remove);
+            }
             signedList.appendChild(row);
         });
     }
@@ -206,6 +216,25 @@ async function uploadSignedAkcJudgeForm(judgeName, file) {
     } catch (error) {
         showMessage(message, `Signed form upload failed: ${error.message}`, 'warning');
     }
+}
+
+async function removeSignedAkcJudgeForm(judgeName) {
+    const trial = getSelectedTrial();
+    if (!trial || trial.archivedAt) return;
+    const current = (trial.akcTestSignedDocuments || []).find((item) => item.judgeName === judgeName);
+    if (!current) return;
+    const confirmed = await showTrialConfirm({
+        title: 'Remove Signed JC/QC Form',
+        eyebrow: judgeName,
+        message: `Remove ${current.document?.fileName || 'the attached form'} from this trial packet? The JC/QC test entry will remain unchanged.`,
+        primaryText: 'Remove Form',
+    });
+    if (!confirmed) return;
+    const signedDocuments = (trial.akcTestSignedDocuments || []).filter((item) => item.judgeName !== judgeName);
+    trials = trials.map((item) => item.id === trial.id ? { ...item, akcTestSignedDocuments: signedDocuments, updatedAt: new Date().toISOString() } : item);
+    saveTrials();
+    showMessage(document.getElementById('akcTestMessage'), 'Signed JC/QC form removed from the trial packet.', 'success');
+    render();
 }
 
 function selectedAkcTestHound() {
