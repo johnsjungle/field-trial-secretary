@@ -2957,6 +2957,17 @@ def generate_akc_judges_book_cover_pdf(trial: dict) -> bytes:
     }
     for field_name, value in header.items():
         _draw_text_in_pdf_rect(pdf, rects, field_name, value, 10)
+    # The Judges' Book location widget is not consistently exposed by the
+    # official template, so place the location directly on its printed line.
+    location = ", ".join(value for value in [
+        str(trial.get("locationName") or trial.get("siteName") or trial.get("location") or "").strip(),
+        str(trial.get("locationAddress") or trial.get("siteAddress") or "").strip(),
+        str(trial.get("locationCity") or trial.get("nearestCity") or "").strip(),
+        str(trial.get("locationState") or "").strip(),
+    ] if value)
+    if location:
+        pdf.setFont("Helvetica", 8.5)
+        pdf.drawString(150, 500, safe_text(location, 100))
 
     judges: list[dict] = []
     seen: set[str] = set()
@@ -2988,11 +2999,11 @@ def generate_akc_judges_book_cover_pdf(trial: dict) -> bytes:
     return output.getvalue()
 
 
-def generate_akc_test_record_sheet_pdf(trial: dict) -> bytes:
+def generate_akc_test_record_sheet_pdf(trial: dict, records_override: list[dict] | None = None) -> bytes:
     """Fill the official AKC Qualified Courser/Junior Courser Test Record Sheet."""
     if not AKC_TEST_RECORD_TEMPLATE.exists():
         raise FileNotFoundError(f"AKC JC/QC record template not found: {AKC_TEST_RECORD_TEMPLATE}")
-    records = [row for row in (trial.get("akcTests") or []) if isinstance(row, dict)]
+    records = records_override if records_override is not None else [row for row in (trial.get("akcTests") or []) if isinstance(row, dict)]
     if not records:
         raise ValueError("No JC or QC test entries were found.")
 
@@ -3064,12 +3075,19 @@ def generate_akc_record_sheet_pdf(
         for cover_page in cover_reader.pages:
             final_writer.add_page(cover_page)
     if include_akc_tests:
-        test_reader = PdfReader(io.BytesIO(generate_akc_test_record_sheet_pdf(trial)))
-        for test_page in test_reader.pages:
-            final_writer.add_page(test_page)
-        # Follow the generated JC/QC sheets with one uploaded signed form per judge group.
-        for signed_group in trial.get("akcTestSignedDocuments") or []:
-            signed = signed_group.get("document") if isinstance(signed_group, dict) else None
+        test_records = [row for row in (trial.get("akcTests") or []) if isinstance(row, dict)]
+        signed_groups = [row for row in (trial.get("akcTestSignedDocuments") or []) if isinstance(row, dict)]
+        signed_by_judge = {str(row.get("judgeName") or "").strip(): row for row in signed_groups}
+        def judge_key(row: dict) -> str:
+            return " #".join(str(value).strip() for value in [row.get("judgeName"), row.get("judgeNumber")] if str(value or "").strip()) or "Judge not assigned"
+        unsigned_records = [row for row in test_records if judge_key(row) not in signed_by_judge]
+        if unsigned_records:
+            test_reader = PdfReader(io.BytesIO(generate_akc_test_record_sheet_pdf(trial, unsigned_records)))
+            for test_page in test_reader.pages:
+                final_writer.add_page(test_page)
+        # A signed upload replaces that judge group's generated JC/QC pages.
+        for signed_group in signed_groups:
+            signed = signed_group.get("document")
             document_id = signed.get("id") if isinstance(signed, dict) else ""
             document = read_entry_document(document_id) if document_id else None
             if document:
@@ -3482,8 +3500,8 @@ def build_akc_secretary_location_overlay(location: str) -> bytes:
     buffer = io.BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=letter)
     if location:
-        pdf.setFont("Helvetica", 9)
-        pdf.drawString(124, 551, safe_text(location, 100))
+        pdf.setFont("Helvetica", 8.5)
+        pdf.drawString(124, 558, safe_text(location, 100))
     pdf.save()
     return buffer.getvalue()
 
