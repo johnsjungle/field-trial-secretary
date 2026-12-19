@@ -2966,8 +2966,13 @@ def generate_akc_judges_book_cover_pdf(trial: dict) -> bytes:
         str(trial.get("locationState") or "").strip(),
     ] if value)
     if location:
-        pdf.setFont("Helvetica", 8.5)
-        pdf.drawString(150, 500, safe_text(location, 100))
+        _draw_text_in_pdf_rect(
+            pdf,
+            {"event-location-overlay": (114, 588, 345, 610)},
+            "event-location-overlay",
+            location,
+            8.5,
+        )
 
     judges: list[dict] = []
     seen: set[str] = set()
