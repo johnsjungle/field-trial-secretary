@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "2026.12.20",
+      "date": "2026-12-20",
+      "channel": "stable",
+      "status": "pending",
+      "summary": "Corrects AKC location placement and replaces generated JC/QC pages with uploaded signed forms.",
+      "releaseUrl": "",
+      "downloads": {},
+      "readmeUrl": "",
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_2026.12.20.md"
+    },
+    {
       "version": "2026.12.19",
       "date": "2026-12-19",
       "channel": "stable",
