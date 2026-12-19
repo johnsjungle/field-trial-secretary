@@ -121,5 +121,7 @@ function renderProgramUpdate() {
             button.addEventListener('click',()=>programUpdateAction(action,{token:state.token}));box.appendChild(button);
         }
     }
-    if(state.lastResult?.phase==='complete' && state.lastResult.version!==appVersionInfo.version)location.reload();
+    // The updater launches the new program itself. Do not reload merely because
+    // an older completed-update result is still present; doing so can create a
+    // restart loop when the Updates page is opened on another machine.
 }
