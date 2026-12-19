@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "versions": [
     {
-      "version": "2026.12.21",
+      "version": "2026.12.21.1",
       "date": "2026-12-21",
       "channel": "stable",
       "status": "pending",
-      "summary": "Corrects judge editing persistence across the directory and trials, plus AKC paperwork placement.",
+      "summary": "Patch release: corrects the AKC Judges’ Book event-location line placement.",
       "releaseUrl": "",
       "downloads": {},
       "readmeUrl": "",
-      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_2026.12.21.md"
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary/blob/codex/trial-entry-redesign/docs/RELEASE_NOTES_2026.12.21.1.md"
     },
     {
       "version": "2026.12.20",

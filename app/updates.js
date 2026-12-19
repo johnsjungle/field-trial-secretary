@@ -1,9 +1,10 @@
 let programUpdateState=null, programUpdateTimer=null, programUpdateAutoInstall=false, programUpdateInstallRequested=false;
 let versionBrowserStarted=false, versionBrowserIndex=null, versionBrowserOnline=false;
 function compareReleaseVersions(a,b) {
-    const parse=v=>/^\d+\.\d+\.\d+$/.test(String(v)) ? String(v).split('.').map(Number) : null;
+    const parse=v=>/^\d+(?:\.\d+)+$/.test(String(v)) ? String(v).split('.').map(Number) : null;
     const aa=parse(a),bb=parse(b);if(!aa || !bb) throw new Error('Invalid version number.');
-    for(let i=0;i<3;i++) if(aa[i]!==bb[i]) return aa[i]>bb[i]?1:-1;
+    const length=Math.max(aa.length,bb.length);
+    for(let i=0;i<length;i++) if((aa[i]||0)!==(bb[i]||0)) return (aa[i]||0)>(bb[i]||0)?1:-1;
     return 0;
 }
 function safeReleaseUrl(value) {

@@ -28,7 +28,7 @@ TEAM_ID = 'GB58P794W3'
 
 
 def version_tuple(value):
-    if not re.fullmatch(r'\d+\.\d+\.\d+', str(value)):
+    if not re.fullmatch(r'\d+(?:\.\d+)+', str(value)):
         raise ValueError('Invalid version.')
     return tuple(map(int, value.split('.')))
 
