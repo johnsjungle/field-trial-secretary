@@ -6569,7 +6569,7 @@ function renderRosterTables(trial) {
         ].filter(Boolean).join('\n'),
         rowClass: entryNeedsDocuments(entry) ? 'entry-needs-documents' : '',
     }));
-    renderRows('entriesTable', entryRows, ['callName', 'registeredName', 'breed', 'registrationNumber', 'registry', 'className', 'entryDatesLabel', 'trialMembershipLabel', 'handlerOwnerLabel', 'paidLabel', 'ownerSeparationLabel', 'documentLabel'], { actions: 'entries' });
+    renderEntryGrid(entryRows, trial);
     renderMasterJudgeDirectory();
     renderRows('judgesTable', trial.judges || [], ['name', 'number', 'assignment'], { actions: 'trialJudges' });
     renderRows('masterWorkersTable', masterWorkers, ['name', 'email', 'phone', 'notes'], { actions: 'masterWorkers' });
@@ -6583,6 +6583,124 @@ function renderRosterTables(trial) {
     renderEntryImportMapping();
     renderRunPlan(trial);
     renderPrintableSheets(trial);
+}
+
+const entryGridColumnDefinitions = [
+    ['callName', 'Call Name', false], ['registeredName', 'Registered Name', false], ['breed', 'Breed', true],
+    ['registrationNumber', 'Registration', false], ['registry', 'Registry', false], ['className', 'Class', true],
+    ['entryDatesLabel', 'Entry Dates', false], ['trialMembershipLabel', 'Trial(s)', false],
+    ['handler', 'Handler', false], ['owner', 'Owner', true], ['paid', 'Paid', true],
+    ['ownerSeparationRequested', 'Separate', true], ['firstTime', 'First-Time Entry', true],
+    ['certRequired', 'Certificate Required', true], ['needsLciRegistration', 'Needs ASFA LCI Registration', true],
+    ['documentLabel', 'Docs', false],
+];
+let entryGridVisibleColumns = (() => {
+    try { return JSON.parse(localStorage.getItem('halo-entry-grid-columns') || 'null') || entryGridColumnDefinitions.map((item) => item[0]); }
+    catch { return entryGridColumnDefinitions.map((item) => item[0]); }
+})();
+let entryGridDrafts = new Map();
+
+function renderEntryGridColumnControls() {
+    const container = document.getElementById('entryGridColumns');
+    if (!container) return;
+    container.replaceChildren();
+    entryGridColumnDefinitions.forEach(([key, label]) => {
+        const wrapper = document.createElement('label'); wrapper.className = 'switch compact-switch';
+        const input = document.createElement('input'); input.type = 'checkbox'; input.checked = entryGridVisibleColumns.includes(key);
+        input.addEventListener('change', () => {
+            entryGridVisibleColumns = entryGridColumnDefinitions.map((item) => item[0]).filter((item) => item === key ? input.checked : entryGridVisibleColumns.includes(item));
+            localStorage.setItem('halo-entry-grid-columns', JSON.stringify(entryGridVisibleColumns)); render();
+        });
+        wrapper.append(input, document.createTextNode(label)); container.appendChild(wrapper);
+    });
+}
+
+function entryGridClassOptions(trial, breed, current = '') {
+    const profile = rulesForTrial(trial || {});
+    const isLciBreed = lciDivisions.includes(breed);
+    const options = isLciBreed && profile.lciAllowed ? lciStakes : profile.regularStakes;
+    const values = expandClassOptions(options);
+    if (current && !values.includes(current)) values.unshift(current);
+    return uniqueNames(values);
+}
+
+function renderEntryGrid(rows, trial) {
+    renderEntryGridColumnControls();
+    const head = document.getElementById('entriesGridHead'), body = document.getElementById('entriesTable');
+    if (!head || !body) return;
+    head.replaceChildren(); body.replaceChildren();
+    const columns = entryGridColumnDefinitions.filter(([key]) => entryGridVisibleColumns.includes(key));
+    columns.forEach(([key, label]) => {
+        const th = document.createElement('th'); th.textContent = label; th.className = 'entry-grid-resizable-header';
+        const widths = JSON.parse(localStorage.getItem('halo-entry-grid-widths') || '{}');
+        if (widths[key]) th.style.width = `${widths[key]}px`;
+        const handle = document.createElement('span'); handle.className = 'entry-grid-resize-handle'; handle.title = 'Drag to resize column';
+        handle.addEventListener('mousedown', (event) => {
+            event.preventDefault(); event.stopPropagation();
+            const startX = event.clientX, startWidth = th.getBoundingClientRect().width;
+            const move = (moveEvent) => { th.style.width = `${Math.max(80, startWidth + moveEvent.clientX - startX)}px`; };
+            const done = () => {
+                document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', done);
+                const saved = JSON.parse(localStorage.getItem('halo-entry-grid-widths') || '{}'); saved[key] = Math.round(th.getBoundingClientRect().width);
+                localStorage.setItem('halo-entry-grid-widths', JSON.stringify(saved));
+            };
+            document.addEventListener('mousemove', move); document.addEventListener('mouseup', done);
+        });
+        th.appendChild(handle); head.appendChild(th);
+    });
+    const actionsHead = document.createElement('th'); actionsHead.textContent = 'Actions'; head.appendChild(actionsHead);
+    sortRows('entriesTable', rows).forEach((row) => {
+        const tr = document.createElement('tr'); tr.dataset.rowId = row.id;
+        columns.forEach(([key, label, editable]) => {
+            const td = document.createElement('td');
+            const draft = entryGridDrafts.get(row.id) || {};
+            const booleanKey = ['paid', 'ownerSeparationRequested', 'firstTime', 'certRequired', 'needsLciRegistration'].includes(key);
+            const value = draft[key] ?? (booleanKey ? Boolean(row[key]) : row[key] || '');
+            if (!editable) td.textContent = value;
+            else if (key === 'breed' || key === 'className') {
+                const select = document.createElement('select');
+                const options = key === 'breed'
+                    ? breedOptions.map(([optionValue, label]) => [optionValue, label])
+                    : entryGridClassOptions(trial, draft.breed ?? row.breed, value).map((optionValue) => [optionValue, optionValue]);
+                if (value && !options.some(([optionValue]) => optionValue === value)) options.unshift([value, value]);
+                options.forEach(([optionValue, label]) => { const option = document.createElement('option'); option.value = optionValue; option.textContent = label; select.appendChild(option); });
+                select.value = value;
+                select.addEventListener('change', () => {
+                    entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), [key]: select.value });
+                    if (key === 'breed') render();
+                });
+                td.appendChild(select);
+            }
+            else if (booleanKey) {
+                const input = document.createElement('input'); input.type = 'checkbox'; input.checked = Boolean(value);
+                input.addEventListener('change', () => entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), paid: input.checked })); td.appendChild(input);
+            } else {
+                const input = document.createElement('input'); input.type = 'text'; input.value = value; input.title = label;
+                input.addEventListener('input', () => entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), [key]: input.value })); td.appendChild(input);
+            }
+            tr.appendChild(td);
+        });
+        const actions = document.createElement('td'); actions.className = 'row-actions';
+        const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'text-button'; edit.textContent = 'Detailed Edit'; edit.addEventListener('click', () => editTrialEntry(row.id));
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'text-button danger'; remove.textContent = 'Remove'; remove.addEventListener('click', () => removeTrialEntry(row.id));
+        actions.append(edit, remove); tr.appendChild(actions); body.appendChild(tr);
+    });
+}
+
+async function saveEntryGridChanges() {
+    const trial = getSelectedTrial();
+    if (!trial || trial.archivedAt) return showMessage(entryMessage, 'Select an active, non-archived trial first.', 'warning');
+    if (!entryGridDrafts.size) return showMessage(entryMessage, 'No entry changes are waiting to be saved.', 'warning');
+    trials = trials.map((item) => {
+        if (item.id !== trial.id) return item;
+        let updated = { ...item, entries: (item.entries || []).map((entry) => {
+            const draft = entryGridDrafts.get(entry.id); if (!draft) return entry;
+            return { ...entry, ...draft, paid: draft.paid === undefined ? entry.paid : Boolean(draft.paid), updatedAt: new Date().toISOString() };
+        }), updatedAt: new Date().toISOString() };
+        updated = syncPaperworkIdentityAfterEntryEdit(item, updated);
+        return refreshRunPlanFromPremiumIfLoaded(updated);
+    });
+    entryGridDrafts = new Map(); saveTrials(); render(); showMessage(entryMessage, 'Entry grid changes saved.', 'success');
 }
 
 function normalizeJudgeDirectoryName(value) {
@@ -21714,16 +21832,25 @@ function getNearbyEntryTargetTrials() {
         return activeTrial ? [activeTrial] : [];
     }
 
+    const activeName = normalizedTrialEventName(activeTrial.trialName);
+    const activeClub = clean(activeTrial.clubName || '');
+    const activeEnd = parseTrialDate(activeTrial.endsOn || activeTrial.startsOn) || anchorDate;
     return trials
         .filter((trial) => {
             const trialDate = parseTrialDate(trial.startsOn || trial.endsOn);
             if (!trialDate) {
                 return trial.id === activeId;
             }
-
-            return Math.abs(daysBetween(anchorDate, trialDate)) <= 2;
+            const trialEnd = parseTrialDate(trial.endsOn || trial.startsOn) || trialDate;
+            const sameNamedEvent = activeName && normalizedTrialEventName(trial.trialName) === activeName && (!activeClub || clean(trial.clubName || '') === activeClub);
+            const rangesOverlap = trialDate <= activeEnd && trialEnd >= anchorDate;
+            return sameNamedEvent || rangesOverlap || Math.abs(daysBetween(anchorDate, trialDate)) <= 2;
         })
         .sort((a, b) => String(a.startsOn || '').localeCompare(String(b.startsOn || '')));
+}
+
+function normalizedTrialEventName(value) {
+    return clean(String(value || '').replace(/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+\d{1,2}(?:st|nd|rd|th)?\s+/i, ''));
 }
 
 function parseTrialDate(value) {
@@ -26892,6 +27019,7 @@ document.getElementById('entryOwnerSeparationGroup').addEventListener('input', (
     event.target.value = event.target.value.toUpperCase();
 });
 document.getElementById('houndDatabaseSearch').addEventListener('input', render);
+document.getElementById('saveEntryGridButton')?.addEventListener('click', saveEntryGridChanges);
 document.getElementById('addEntryButton').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     if (button.disabled) {

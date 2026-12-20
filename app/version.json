@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.21.3",
+  "version": "2026.12.21.4",
   "releaseDate": "2026-12-21",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.3",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.4",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Windows patch: prevents the Updates page from reloading in a loop after a prior update attempt."
+  "notes": "Adds bulk entry editing with selectable columns, resizable entry-grid columns, and correct five-day trial grouping."
 }

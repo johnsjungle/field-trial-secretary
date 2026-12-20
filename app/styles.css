@@ -24,6 +24,7 @@
 body {
     margin: 0;
     min-height: 100vh;
+    overflow-x: hidden;
     background: var(--bg);
     color: var(--ink);
     font-family: "Segoe UI", Arial, sans-serif;
@@ -849,6 +850,18 @@ h2 {
     gap: 18px;
     max-width: 1280px;
     margin: 0 auto;
+}
+
+/* The Entries grid owns its horizontal scrolling; keep the page/header aligned
+   to the viewport instead of allowing the wide grid to shift the whole layout. */
+.trial-form:has(#entriesGridTable) {
+    max-width: none;
+    width: 100%;
+}
+
+.trial-form:has(#entriesGridTable) .table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
 }
 
 body:has(.trial-guide-card[open]) .workspace {
@@ -2394,6 +2407,48 @@ th.sortable {
 
 th.sortable:hover {
     color: var(--accent-dark);
+}
+
+#entriesGridTable {
+    table-layout: auto;
+    width: max-content;
+    min-width: 1800px;
+}
+
+#entriesGridTable th,
+#entriesGridTable td {
+    overflow-wrap: anywhere;
+}
+
+#entriesGridTable th:last-child,
+#entriesGridTable td:last-child,
+#entriesGridTable .row-actions {
+    white-space: nowrap;
+    min-width: 150px;
+    overflow-wrap: normal;
+}
+
+#entriesGridTable .row-actions button {
+    white-space: nowrap;
+}
+
+.entry-grid-resizable-header {
+    position: relative;
+    min-width: 80px;
+}
+
+.entry-grid-resize-handle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 8px;
+    height: 100%;
+    cursor: col-resize;
+    user-select: none;
+}
+
+.entry-grid-resize-handle:hover {
+    background: var(--accent);
 }
 
 tbody tr:last-child td {

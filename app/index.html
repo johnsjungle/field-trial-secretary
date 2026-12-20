@@ -6,7 +6,7 @@
     <title>HALO</title>
     <link rel="icon" href="assets/halo-icon.png" type="image/png">
     <link rel="shortcut icon" href="assets/halo-icon.ico">
-    <link rel="stylesheet" href="styles.css?v=20261102-tie-ribbons">
+    <link rel="stylesheet" href="styles.css?v=20261221-entry-grid-layout">
 </head>
 <body>
     <div class="startup-splash" id="startupSplash" aria-hidden="true">
@@ -679,25 +679,14 @@
                         </div>
                         <button type="button" class="secondary" id="addEntryButton">Add Entry</button>
                     </div>
+                    <div class="entry-grid-toolbar">
+                        <div><strong>Quick Edit Entries</strong><span class="field-note">Choose columns, edit cells directly, then save all changes at once.</span></div>
+                        <div class="entry-grid-columns" id="entryGridColumns"></div>
+                        <button type="button" class="primary small" id="saveEntryGridButton">Save All Entry Changes</button>
+                    </div>
                     <div class="table-wrap">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Call Name</th>
-                                    <th>Registered Name</th>
-                                    <th>Breed</th>
-                                    <th>Registration</th>
-                                    <th>Registry</th>
-                                    <th>Class</th>
-                                    <th>Entry Dates</th>
-                                    <th>Trial(s)</th>
-                                    <th>Handler/Owner</th>
-                                    <th>Paid</th>
-                                    <th>Separate</th>
-                                    <th>Docs</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
+                        <table id="entriesGridTable">
+                            <thead><tr id="entriesGridHead"></tr></thead>
                             <tbody id="entriesTable"></tbody>
                         </table>
                     </div>
@@ -2116,7 +2105,7 @@
     <script src="bie_rounds.js?v=20260913-bie-balanced-courses"></script>
     <script src="test_trial_tools.js"></script>
     <script src="updates.js?v=20260930-halo-brand"></script>
-    <script src="script.js?v=20261215-entry-paperwork"></script>
+    <script src="script.js?v=20261221-entry-grid"></script>
     <script src="hound_database_import.js?v=20260810-mac-file-picker"></script>
     <script src="help.js?v=20260930-qc-book"></script>
     <script src="system_tests.js?v=20261102-tie-ribbons"></script>
