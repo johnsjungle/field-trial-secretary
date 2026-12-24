@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.21.14",
+  "version": "2026.12.21.15",
   "releaseDate": "2026-12-21",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.14",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.15",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Adds the daily landscape quick count report and completes native Apple-Silicon packaging with the installed Python environment."
+  "notes": "Adds the daily landscape quick count report and completes native Apple-Silicon packaging with the correct self-hosted Python step."
 }

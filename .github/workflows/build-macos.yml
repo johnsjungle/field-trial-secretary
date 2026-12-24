@@ -114,19 +114,11 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        if: matrix.architecture == 'Intel'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-macos-build.txt
-
-      - name: Check self-hosted Python
-        if: matrix.architecture == 'Apple-Silicon'
-        shell: bash
-        run: |
-          python3 --version
-          python3 -m pip --version
 
       - name: Install build dependencies
         run: |
@@ -211,11 +203,19 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
+        if: matrix.architecture == 'Intel'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-macos-build.txt
+
+      - name: Check self-hosted Python
+        if: matrix.architecture == 'Apple-Silicon'
+        shell: bash
+        run: |
+          python3 --version
+          python3 -m pip --version
 
       - name: Configure Developer ID signing
         shell: bash
