@@ -3289,6 +3289,76 @@ button.danger-button {
     color: var(--danger);
 }
 
+/* Give every action button an immediate, accessible indication that its click
+   reached HALO.  This is deliberately separate from the longer-running
+   progress panels so it also helps with quick actions such as tab changes. */
+button.button-activity {
+    position: relative;
+    cursor: progress;
+    opacity: .78;
+    padding-right: 38px;
+}
+button.button-activity::after {
+    position: absolute;
+    right: 13px;
+    top: 50%;
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    content: '';
+    transform: translateY(-50%);
+    animation: halo-button-spin .7s linear infinite;
+}
+button.button-activity.button-activity-complete {
+    cursor: pointer;
+    opacity: 1;
+    outline: 3px solid rgba(30, 126, 81, .22);
+}
+button.button-activity.button-activity-complete::after {
+    border: 0;
+    content: '✓';
+    color: currentColor;
+    font-size: 16px;
+    font-weight: 900;
+    line-height: 13px;
+    animation: none;
+}
+@keyframes halo-button-spin { to { transform: translateY(-50%) rotate(360deg); } }
+
+.halo-action-toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    z-index: 10000;
+    max-width: min(620px, calc(100vw - 32px));
+    padding: 12px 16px;
+    border: 1px solid #84b9ad;
+    border-radius: 8px;
+    background: #effaf6;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+    color: #0b4a40;
+    font-weight: 700;
+    transform: translate(-50%, 0);
+    transition: opacity .18s ease, transform .18s ease;
+}
+.halo-action-toast[hidden] { display: none; }
+.halo-action-toast.error {
+    border-color: #c45a5a;
+    background: #fff3f3;
+    color: #8b1d1d;
+}
+.halo-action-toast.warning {
+    border-color: #c69c3f;
+    background: #fffaf0;
+    color: #735100;
+}
+@media (prefers-reduced-motion: reduce) {
+    button.button-activity::after { animation: none; }
+    .halo-action-toast { transition: none; }
+}
+
 .app-closed-screen {
     position: fixed;
     inset: 0;

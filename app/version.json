@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.21.18",
+  "version": "2026.12.21.19",
   "releaseDate": "2026-12-21",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.18",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.19",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Adds the daily landscape quick count report and clears stale macOS build output before creating installers."
+  "notes": "Adds visible button activity feedback and clear error popups for HALO actions."
 }

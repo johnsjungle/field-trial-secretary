@@ -52,6 +52,67 @@ const buttonHelpText = {
     exitAppToolsButton: 'Saves the current data, stops the local app server, and tells you when it is safe to close the browser tab.',
 };
 
+// A click should never look like it disappeared.  Keep this feedback global
+// so dynamically-created buttons (draws, reports, and entry rows included)
+// get the same busy indicator as the buttons in the main HTML.
+const buttonActivityTimers = new WeakMap();
+let actionToastTimer;
+
+function showActionToast(text, tone = 'info', duration = 5200) {
+    if (!text) return;
+    let toast = document.getElementById('haloActionToast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'haloActionToast';
+        toast.className = 'halo-action-toast';
+        toast.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+        toast.setAttribute('aria-live', tone === 'error' ? 'assertive' : 'polite');
+        document.body.appendChild(toast);
+    }
+    clearTimeout(actionToastTimer);
+    toast.textContent = text;
+    toast.className = `halo-action-toast ${tone === 'error' || tone === 'warning' ? tone : ''}`;
+    toast.hidden = false;
+    actionToastTimer = setTimeout(() => { toast.hidden = true; }, duration);
+}
+
+function markButtonActivity(button) {
+    if (!button || button.disabled) return;
+    const previousTimer = buttonActivityTimers.get(button);
+    if (previousTimer) clearTimeout(previousTimer);
+    button.classList.remove('button-activity-complete');
+    button.classList.add('button-activity');
+    button.setAttribute('aria-busy', 'true');
+    const timer = setTimeout(() => {
+        button.classList.remove('button-activity');
+        button.classList.add('button-activity-complete');
+        button.removeAttribute('aria-busy');
+        const completionTimer = setTimeout(() => button.classList.remove('button-activity-complete'), 850);
+        buttonActivityTimers.set(button, completionTimer);
+    }, 850);
+    buttonActivityTimers.set(button, timer);
+}
+
+function reportUnexpectedActionError(prefix, error) {
+    const detail = error?.message || String(error || 'Unknown error');
+    showActionToast(`${prefix}: ${detail}`, 'error', 9000);
+}
+
+document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('button');
+    if (button) markButtonActivity(button);
+}, true);
+
+window.addEventListener('error', (event) => {
+    if (event.error || event.message) {
+        reportUnexpectedActionError('HALO could not complete that action', event.error || event.message);
+    }
+});
+window.addEventListener('unhandledrejection', (event) => {
+    event.preventDefault();
+    reportUnexpectedActionError('HALO could not complete that action', event.reason);
+});
+
 const form = document.getElementById('trialForm');
 const trialList = document.getElementById('trialList');
 const activeTrialBadge = document.getElementById('activeTrialBadge');
@@ -26591,6 +26652,9 @@ function clearValues(ids) {
 }
 
 function showMessage(element, text, tone) {
+    if (text && (tone === 'warning' || tone === 'error')) {
+        showActionToast(text, tone === 'error' ? 'error' : 'warning');
+    }
     if (!element) {
         return;
     }
