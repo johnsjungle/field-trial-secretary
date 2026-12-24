@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.21.16",
+  "version": "2026.12.21.17",
   "releaseDate": "2026-12-21",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.16",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.17",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Adds the daily landscape quick count report and uses the locally installed signing identity on the self-hosted Apple-Silicon runner."
+  "notes": "Adds the daily landscape quick count report and produces a native Apple-Silicon installer on the self-hosted Mac."
 }
