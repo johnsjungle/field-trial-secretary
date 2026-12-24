@@ -223,8 +223,21 @@ jobs:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           REQUIRE_NOTARIZATION: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+          USE_LOCAL_MAC_SIGNING: ${{ matrix.architecture == 'Apple-Silicon' && 'true' || 'false' }}
         run: |
           set -euo pipefail
+
+          if [[ "$USE_LOCAL_MAC_SIGNING" == "true" ]]; then
+            SIGN_IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
+            if [[ -z "$SIGN_IDENTITY" ]]; then
+              echo "No Developer ID Application identity is installed on the self-hosted Apple-Silicon Mac."
+              exit 1
+            fi
+            echo "MACOS_SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+            echo "MACOS_SIGNED=true" >> "$GITHUB_ENV"
+            echo "Using the locally installed Developer ID signing identity."
+            exit 0
+          fi
 
           if [[ -z "${MACOS_CERTIFICATE:-}" || -z "${MACOS_CERTIFICATE_PASSWORD:-}" ]]; then
             if [[ "$REQUIRE_NOTARIZATION" == "true" ]]; then
