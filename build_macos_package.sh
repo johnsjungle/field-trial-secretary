@@ -57,10 +57,11 @@ PYINSTALLER_ARGS=(
   --add-data "database:database"
 )
 
-if [[ -n "$SIGN_IDENTITY" ]]; then
-  PYINSTALLER_ARGS+=(--codesign-identity "$SIGN_IDENTITY")
-fi
-
+# Let the final bundle-signing pass sign every nested binary.  Passing the
+# Developer ID identity into PyInstaller makes its per-library signing call
+# require Apple's timestamp service for each bundled dylib; that can fail on
+# an otherwise healthy runner (notably for libcrypto).  The deep, timestamped
+# bundle signature below is the authoritative signature used for notarization.
 python3 -m PyInstaller "${PYINSTALLER_ARGS[@]}" server.py
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_DISPLAY_NAME" "$APP_PATH/Contents/Info.plist"
