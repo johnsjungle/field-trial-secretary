@@ -188,17 +188,15 @@ jobs:
           retention-days: 1
 
   macos:
-    name: Build macOS ${{ matrix.architecture }}
+    name: Build macOS Intel
     if: github.event_name != 'workflow_dispatch' || inputs.target != 'Ubuntu'
     strategy:
-      fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.target == 'Intel' && '[{"architecture":"Intel","runner":"macos-15-intel"}]' || '[{"architecture":"Apple-Silicon","runner":"macos-15"},{"architecture":"Intel","runner":"macos-15-intel"}]') }}
-
-    runs-on: ${{ matrix.runner }}
+        architecture: [Intel]
+    runs-on: macos-15-intel
     timeout-minutes: 120
 
-    steps:
+    steps: &mac_steps
       - name: Check out source
         uses: actions/checkout@v5
 
@@ -247,6 +245,7 @@ jobs:
             -s \
             -k "$KEYCHAIN_PASSWORD" \
             "$KEYCHAIN_PATH"
+          security list-keychains -d user > "$RUNNER_TEMP/prior-keychains"
           security list-keychains -d user -s "$KEYCHAIN_PATH"
 
           SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
@@ -357,9 +356,26 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [[ -s "$RUNNER_TEMP/prior-keychains" ]]; then
+            xargs security list-keychains -d user -s < "$RUNNER_TEMP/prior-keychains"
+          fi
+          rm -f "$RUNNER_TEMP/field-trial-secretary-developer-id.p12"
           if [[ -n "${MACOS_SIGNING_KEYCHAIN:-}" && -f "$MACOS_SIGNING_KEYCHAIN" ]]; then
             security delete-keychain "$MACOS_SIGNING_KEYCHAIN" || true
           fi
+
+  silicon:
+    name: Build macOS Apple-Silicon
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'All'
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        architecture: [Apple-Silicon]
+    # Use the dedicated runner only for release tags after registration.
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && vars.FTS_LOCAL_ARM == 'true' && 'fts-arm64' || 'macos-15' }}
+    timeout-minutes: 120
+    steps: *mac_steps
 
   publish:
     name: Publish tagged release
@@ -382,7 +398,7 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           path: release-assets
-          pattern: Field-Trial-Secretary-*
+          pattern: Field-Trial-Secretary-{Windows,Ubuntu,macOS-Intel}
           merge-multiple: true
 
       - name: Create checksums
@@ -400,6 +416,34 @@ jobs:
           body_path: ${{ env.RELEASE_NOTES }}
           files: release-assets/*
 
+
+  attach_silicon:
+    name: Add Apple silicon installer to published release
+    needs: [publish, silicon]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: Field-Trial-Secretary-macOS-Apple-Silicon
+          path: silicon
+      - name: Upload signed DMG and refresh checksums
+        working-directory: silicon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=(Field-Trial-Secretary-*-macOS-*.dmg)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" ]]
+          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS.txt
+          awk -v file="${files[0]}" 'substr($0,67) != file' SHA256SUMS.txt > base.txt
+          sha256sum "${files[0]}" >> base.txt
+          mv base.txt SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" "${files[0]}" --clobber
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber
       - name: Delete temporary workflow artifacts
         if: success()
         shell: bash
