@@ -193,7 +193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.target == 'Intel' && '[{"architecture":"Intel","runner":"macos-15-intel"}]' || '[{"architecture":"Apple-Silicon","runner":"macos-15"},{"architecture":"Intel","runner":"macos-15-intel"}]') }}
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.target != 'Intel' && '[{"architecture":"Apple-Silicon","runner":"macos-15"},{"architecture":"Intel","runner":"macos-15-intel"}]' || '[{"architecture":"Intel","runner":"macos-15-intel"}]') }}
 
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120

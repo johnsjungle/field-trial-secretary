@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.21.8",
+  "version": "2026.12.21.9",
   "releaseDate": "2026-12-21",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.8",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.21.9",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Adds the daily landscape quick count report and uses the current explicit macOS 15 Apple-Silicon runner for releases."
+  "notes": "Adds the daily landscape quick count report and publishes the tested Intel macOS package for Apple-Silicon compatibility when native arm64 runners are unavailable."
 }
