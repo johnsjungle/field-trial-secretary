@@ -30,7 +30,8 @@ DMG_NAME="Field-Trial-Secretary-${VERSION}-macOS-${ARCH}.dmg"
 DMG_PATH="$ROOT/dist/$DMG_NAME"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:-}"
 
-rm -rf "$BUILD_ROOT" "$APP_PATH" "$DMG_PATH"
+rm -rf "$ROOT/dist" "$BUILD_ROOT" "$APP_PATH" "$DMG_PATH"
+mkdir -p "$ROOT/dist"
 mkdir -p "$ICONSET"
 
 for size in 16 32 128 256 512; do
