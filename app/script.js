@@ -22266,8 +22266,10 @@ function sortRows(tableId, rows) {
 
 function renderHoundSearchOptions() {
     const options = document.getElementById('houndSearchOptions');
+    const suggestions = document.getElementById('entryHoundSearchSuggestions');
     const search = clean(document.getElementById('entryHoundSearch').value);
     options.innerHTML = '';
+    if (suggestions) suggestions.replaceChildren();
 
     if (!search) {
         return;
@@ -22280,6 +22282,21 @@ function renderHoundSearchOptions() {
             const option = document.createElement('option');
             option.value = houndLabel(hound);
             options.appendChild(option);
+            if (suggestions) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'entry-hound-suggestion';
+                button.textContent = houndLabel(hound);
+                button.addEventListener('click', () => {
+                    selectedEntryHoundId = hound.id;
+                    document.getElementById('entryHoundSearch').value = houndLabel(hound);
+                    fillEntryHoundFields(hound);
+                    renderEntryRegistrationOptions(hound);
+                    renderEntryHoundSearchStatus();
+                    suggestions.replaceChildren();
+                });
+                suggestions.appendChild(button);
+            }
         });
 }
 
@@ -26123,7 +26140,8 @@ function findHoundFromSearch() {
             || clean(hound.registrationNumber) === searchClean
             || clean(hound.alternateRegistrationNumber) === searchClean
             || clean(hound.callName) === searchClean
-            || clean(hound.registeredName) === searchClean;
+            || clean(hound.registeredName) === searchClean
+            || clean(hound.owner) === searchClean;
     }) || null;
 }
 
@@ -26318,7 +26336,7 @@ function fillWorkerFromSearch() {
 }
 
 function houndLabel(hound) {
-    return [hound.callName, hound.registeredName, hound.registrationNumber, hound.alternateRegistrationNumber, hound.breed]
+    return [hound.callName, hound.registeredName, hound.registrationNumber, hound.alternateRegistrationNumber, hound.breed, hound.owner]
         .filter(Boolean)
         .join(' | ');
 }

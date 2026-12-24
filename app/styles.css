@@ -2313,6 +2313,28 @@ tr.roll-call-print-needs-documents > td {
     margin: 0;
 }
 
+.entry-hound-suggestions {
+    display: grid;
+    gap: 4px;
+    margin-top: 5px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.entry-hound-suggestion {
+    background: #fff;
+    border: 1px solid var(--line);
+    color: var(--ink);
+    cursor: pointer;
+    padding: 7px 9px;
+    text-align: left;
+}
+
+.entry-hound-suggestion:hover {
+    background: #eef8f3;
+    border-color: var(--accent);
+}
+
 .entry-form-grid {
     display: grid;
     gap: 14px;
