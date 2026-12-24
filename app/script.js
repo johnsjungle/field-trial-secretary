@@ -1073,7 +1073,7 @@ const entryImportFieldDefinitions = [
     { key: 'firstAsfaTrial', label: 'First ASFA Trial', aliases: ['first asfa trial'] },
     { key: 'lciFirstEntry', label: 'LCI First Entry', aliases: ['lci first entry'] },
     { key: 'certRequired', label: 'Cert/Docs Required', aliases: ['certificate', 'cert required', 'documentation', 'registration certificate'] },
-    { key: 'ownerSeparationRequested', label: 'Separate Hounds', aliases: ['separate hounds', 'separate my hounds', 'please separate my entries'] },
+    { key: 'ownerSeparationRequested', label: 'Separate Hounds', aliases: ['separate hounds', 'separate entries', 'separate my hounds', 'separate my entries', 'please separate my hounds', 'please separate my entries'] },
     { key: 'paid', label: 'Paid', aliases: ['paid', 'paid via paypal', 'payment received', 'entry paid', 'fee paid'] },
     { key: 'needsLciRegistration', label: 'Needs ASFA LCI Number', aliases: ['needs lci registration', 'needs asfa lci registration number', 'request asfa lci number', 'lci registration fee', 'lci reg fee'] },
     { key: 'infoChanged', label: 'Information Changed', aliases: ['info changed', 'information changed'] },
@@ -6556,17 +6556,9 @@ function renderRosterTables(trial) {
     renderHoundDatabaseCount(filteredHounds.length, houndRows.length);
 
     renderRows('masterHoundsTable', filteredHounds, ['callName', 'registeredName', 'breed', 'registrationDisplay', 'alternateRegistrationDisplay', 'owner'], { actions: 'hounds' });
-    const entryRows = [...(trial.entries || trial.hounds || [])].reverse().map((entry) => ({
+    const entryRows = buildEntryGridRows(trial).reverse().map((entry) => ({
         ...entry,
-        entryDatesLabel: entryDatesLabel(entry, trial),
-        trialMembershipLabel: entryTrialMembershipLabel(entry),
-        paidLabel: entry.paid ? 'Paid' : 'Unpaid',
-        ownerSeparationLabel: entry.ownerSeparationRequested ? (entry.ownerSeparationGroup || 'Yes') : '',
-        documentLabel: entryDocumentLabel(entry),
-        handlerOwnerLabel: [
-            entry.handler || '',
-            entry.owner ? `Owner: ${entry.owner}` : '',
-        ].filter(Boolean).join('\n'),
+        handlerOwnerLabel: [entry.handler || '', entry.owner ? `Owner: ${entry.owner}` : ''].filter(Boolean).join('\n'),
         rowClass: entryNeedsDocuments(entry) ? 'entry-needs-documents' : '',
     }));
     renderEntryGrid(entryRows, trial);
@@ -6598,7 +6590,159 @@ let entryGridVisibleColumns = (() => {
     try { return JSON.parse(localStorage.getItem('halo-entry-grid-columns') || 'null') || entryGridColumnDefinitions.map((item) => item[0]); }
     catch { return entryGridColumnDefinitions.map((item) => item[0]); }
 })();
+let entryGridColumnOrder = (() => {
+    try { return JSON.parse(localStorage.getItem('halo-entry-grid-column-order') || 'null') || entryGridColumnDefinitions.map((item) => item[0]); }
+    catch { return entryGridColumnDefinitions.map((item) => item[0]); }
+})();
 let entryGridDrafts = new Map();
+let entryGridSearchTerm = '';
+let entryGridTrialIds = new Set();
+
+function entryGridTrials(activeTrial) {
+    const available = trials.filter((item) => !item.archivedAt).sort(compareTrialsByDateThenName);
+    const activeId = activeTrial?.id || '';
+    if (!entryGridTrialIds.size && activeId && available.some((item) => item.id === activeId)) {
+        entryGridTrialIds = new Set([activeId]);
+    }
+    entryGridTrialIds = new Set([...entryGridTrialIds].filter((id) => available.some((item) => item.id === id)));
+    if (!entryGridTrialIds.size && activeId) entryGridTrialIds.add(activeId);
+    return available;
+}
+
+function renderEntryGridTrialFilter(activeTrial) {
+    const container = document.getElementById('entryGridTrialFilter');
+    if (!container) return;
+    const available = entryGridTrials(activeTrial);
+    const summary = document.getElementById('entryGridTrialSummary');
+    const selection = document.getElementById('entryGridTrialSelection');
+    container.replaceChildren();
+    available.forEach((item) => {
+        const label = document.createElement('label');
+        label.className = 'switch compact-switch entry-grid-trial-choice';
+        const input = document.createElement('input');
+        input.type = 'checkbox'; input.checked = entryGridTrialIds.has(item.id);
+        input.addEventListener('change', () => {
+            if (input.checked) entryGridTrialIds.add(item.id); else entryGridTrialIds.delete(item.id);
+            if (!entryGridTrialIds.size) entryGridTrialIds.add(activeTrial?.id || item.id);
+            const currentTrial = getSelectedTrial();
+            if (currentTrial) renderEntryGrid(buildEntryGridRows(currentTrial).reverse(), currentTrial);
+        });
+        const trialLabel = trialDayLabel(item.startsOn || item.endsOn);
+        label.title = item.trialName || 'Untitled trial';
+        label.append(input, document.createTextNode(trialLabel));
+        container.appendChild(label);
+    });
+    if (selection) {
+        const selectedNames = available.filter((item) => entryGridTrialIds.has(item.id)).map((item) => trialDayLabel(item.startsOn || item.endsOn));
+        selection.textContent = selectedNames.length ? `Viewing: ${selectedNames.join('  |  ')}` : 'Viewing: no trial selected';
+        selection.title = selection.textContent;
+    }
+    if (summary) {
+        const selected = available.filter((item) => entryGridTrialIds.has(item.id));
+        const counts = selected.map((item) => {
+            const grouped = new Map();
+            (item.entries || []).forEach((entry) => {
+                const breed = runGroupBreedForEntry(entry) || entry.breed || 'Unspecified breed';
+                const stake = entry.className || 'Unspecified stake';
+                const key = `${breed}|||${stake}`;
+                grouped.set(key, (grouped.get(key) || 0) + 1);
+            });
+            const detail = [...grouped.entries()].map(([key, count]) => {
+                const [breed, stake] = key.split('|||');
+                return `${breed} — ${stake}: ${count}`;
+            }).join('; ') || 'No entries';
+            return `${compactTrialName(item.trialName || 'Untitled trial')}: ${detail} (Total: ${(item.entries || []).length})`;
+        });
+        const total = selected.reduce((sum, item) => sum + (item.entries || []).length, 0);
+        summary.textContent = selected.length ? `Quick breed/stake count — ${counts.join(' • ')}${selected.length > 1 ? ` • Combined total: ${total}` : ''}` : 'Select a trial to see a quick count.';
+    }
+}
+
+function buildEntryGridRows(activeTrial) {
+    const selected = entryGridTrials(activeTrial).filter((item) => entryGridTrialIds.has(item.id));
+    const grouped = new Map();
+    selected.forEach((trial) => (trial.entries || []).forEach((entry) => {
+        const key = clean(entry.houndId || entry.registrationNumber || `${entry.callName}|${entry.breed}|${entry.className}`);
+        const existing = grouped.get(key);
+        if (existing) existing.entryGridMemberships.push({ trialId: trial.id, entryId: entry.id });
+        else grouped.set(key, { ...entry, entryGridMemberships: [{ trialId: trial.id, entryId: entry.id }] });
+    }));
+    return [...grouped.values()].map((entry) => ({
+        ...entry,
+        entryDatesLabel: entryDatesLabel(entry, activeTrial),
+        trialMembershipLabel: entryTrialMembershipLabel(entry),
+        trialSearchText: entry.entryGridMemberships.map((membership) => {
+            const matchedTrial = trials.find((candidate) => candidate.id === membership.trialId);
+            return matchedTrial ? `${matchedTrial.trialName || ''} ${matchedTrial.startsOn || ''} ${matchedTrial.endsOn || ''}` : '';
+        }).join(' '),
+        paidLabel: entry.paid ? 'Paid' : 'Unpaid',
+        ownerSeparationLabel: entry.ownerSeparationRequested ? (entry.ownerSeparationGroup || 'Yes') : '',
+        documentLabel: entryDocumentLabel(entry),
+    }));
+}
+
+function quickCountTrialDays(trial) {
+    const start = parseTrialDate(trial.startsOn || trial.endsOn);
+    const end = parseTrialDate(trial.endsOn || trial.startsOn);
+    if (!start || !end || start > end || daysBetween(start, end) > 31) return [trial.startsOn || trial.endsOn || ''];
+    return Array.from({ length: daysBetween(start, end) + 1 }, (_, index) => new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10));
+}
+
+function quickCountEntriesForDay(trial, day) {
+    return (trial.entries || []).filter((entry) => {
+        const dates = Array.isArray(entry.entryDates) && entry.entryDates.length
+            ? entry.entryDates.map(normalizeImportDate).filter(Boolean)
+            : normalizedImportedEntryDates(entry.trialDates || '');
+        return !dates.length || dates.includes(day);
+    });
+}
+
+function quickCountBreakdown(entries) {
+    const grouped = new Map();
+    entries.forEach((entry) => {
+        const breed = runGroupBreedForEntry(entry) || entry.breed || 'Unspecified breed';
+        const stake = entry.className || 'Unspecified stake';
+        const key = `${breed}|||${stake}`;
+        grouped.set(key, (grouped.get(key) || 0) + 1);
+    });
+    const stakeOrder = (value) => {
+        const normalized = clean(value);
+        if (normalized === 'OPEN') return 1;
+        if (normalized === 'FIELDCHAMPION' || normalized === 'FCH') return 2;
+        if (normalized === 'VETERAN' || normalized === 'VETS') return 3;
+        if (normalized.startsWith('LCI')) return 4;
+        return 5;
+    };
+    return [...grouped.entries()].sort(([left], [right]) => {
+        const [leftBreed, leftStake] = left.split('|||');
+        const [rightBreed, rightStake] = right.split('|||');
+        return leftBreed.localeCompare(rightBreed) || stakeOrder(leftStake) - stakeOrder(rightStake) || leftStake.localeCompare(rightStake);
+    }).map(([key, count]) => {
+        const [breed, stake] = key.split('|||');
+        return `<tr><td>${escapeQuickCountHtml(breed)}</td><td>${escapeQuickCountHtml(stake)}</td><td>${count}</td></tr>`;
+    }).join('') || '<tr><td colspan="3">No entries</td></tr>';
+}
+
+function escapeQuickCountHtml(value) {
+    return String(value || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+}
+
+function printEntryGridQuickCount() {
+    const selected = entryGridTrials(getSelectedTrial()).filter((trial) => entryGridTrialIds.has(trial.id));
+    if (!selected.length) return showMessage(entryMessage, 'Select at least one trial to print a quick count.', 'warning');
+    const sections = selected.map((trial) => {
+        const days = quickCountTrialDays(trial);
+        const daySections = days.map((day) => {
+            const entries = quickCountEntriesForDay(trial, day);
+            return `<h3>${escapeQuickCountHtml(shortEntryDate(day))} — Total: ${entries.length}</h3><table><thead><tr><th>Breed</th><th>Stake</th><th>Dogs</th></tr></thead><tbody>${quickCountBreakdown(entries)}</tbody></table>`;
+        }).join('');
+        return `<section><h2>${escapeQuickCountHtml(trial.trialName || 'Untitled trial')}</h2>${daySections}<p class="total">Trial total: ${(trial.entries || []).length}</p></section>`;
+    }).join('');
+    const report = window.open('', '_blank');
+    if (!report) return showMessage(entryMessage, 'The report window was blocked. Allow pop-ups for HALO and try again.', 'warning');
+    report.document.write(`<!doctype html><html><head><title>Quick Entry Count Report</title><style>body{font-family:Arial,sans-serif;margin:28px;color:#172f3a}h1{margin:0 0 20px}h2{border-bottom:2px solid #176b5d;padding-bottom:6px}h3{margin:16px 0 5px}section{break-after:page}table{border-collapse:collapse;width:100%;margin-bottom:12px}th,td{border:1px solid #b8c7c5;padding:6px;text-align:left}th{background:#e9f0ee}.total{font-weight:bold;font-size:15px}</style></head><body><h1>Quick Breed/Stake Count Report</h1><p>Informal planning count — no dog names included.</p>${sections}</body></html>`);
+    report.document.close(); report.focus(); setTimeout(() => report.print(), 250);
+}
 
 function renderEntryGridColumnControls() {
     const container = document.getElementById('entryGridColumns');
@@ -6625,13 +6769,57 @@ function entryGridClassOptions(trial, breed, current = '') {
 }
 
 function renderEntryGrid(rows, trial) {
+    renderEntryGridTrialFilter(trial);
+    const searchInput = document.getElementById('entryGridSearch');
+    if (searchInput) {
+        searchInput.value = entryGridSearchTerm;
+        searchInput.oninput = () => {
+            entryGridSearchTerm = searchInput.value;
+            const currentTrial = getSelectedTrial();
+            if (currentTrial) renderEntryGrid(buildEntryGridRows(currentTrial).reverse(), currentTrial);
+        };
+    }
     renderEntryGridColumnControls();
     const head = document.getElementById('entriesGridHead'), body = document.getElementById('entriesTable');
     if (!head || !body) return;
     head.replaceChildren(); body.replaceChildren();
-    const columns = entryGridColumnDefinitions.filter(([key]) => entryGridVisibleColumns.includes(key));
+    const columns = entryGridColumnOrder
+        .map((key) => entryGridColumnDefinitions.find((item) => item[0] === key))
+        .filter(Boolean)
+        .filter(([key]) => entryGridVisibleColumns.includes(key));
     columns.forEach(([key, label]) => {
-        const th = document.createElement('th'); th.textContent = label; th.className = 'entry-grid-resizable-header';
+        const th = document.createElement('th');
+        const currentSort = tableSort.entriesTable;
+        th.textContent = currentSort?.key === key ? `${label} ${currentSort.direction === 'asc' ? '▲' : '▼'}` : label;
+        th.className = 'entry-grid-resizable-header';
+        th.draggable = true;
+        th.dataset.columnKey = key;
+        th.addEventListener('click', (event) => {
+            if (event.target.classList.contains('entry-grid-resize-handle')) return;
+            const current = tableSort.entriesTable;
+            const direction = current?.key === key ? (current.direction === 'asc' ? 'desc' : current.direction === 'desc' ? '' : 'asc') : 'asc';
+            tableSort.entriesTable = direction ? { key, direction } : { key: '', direction: '' };
+            render();
+        });
+        th.addEventListener('dragstart', (event) => {
+            event.dataTransfer.setData('text/plain', key);
+            th.classList.add('entry-grid-column-dragging');
+        });
+        th.addEventListener('dragend', () => th.classList.remove('entry-grid-column-dragging'));
+        th.addEventListener('dragover', (event) => event.preventDefault());
+        th.addEventListener('drop', (event) => {
+            event.preventDefault();
+            const from = event.dataTransfer.getData('text/plain');
+            const to = key;
+            if (!from || from === to) return;
+            const next = [...entryGridColumnOrder];
+            const fromIndex = next.indexOf(from), toIndex = next.indexOf(to);
+            if (fromIndex < 0 || toIndex < 0) return;
+            next.splice(fromIndex, 1); next.splice(toIndex, 0, from);
+            entryGridColumnOrder = next;
+            localStorage.setItem('halo-entry-grid-column-order', JSON.stringify(next));
+            render();
+        });
         const widths = JSON.parse(localStorage.getItem('halo-entry-grid-widths') || '{}');
         if (widths[key]) th.style.width = `${widths[key]}px`;
         const handle = document.createElement('span'); handle.className = 'entry-grid-resize-handle'; handle.title = 'Drag to resize column';
@@ -6649,14 +6837,22 @@ function renderEntryGrid(rows, trial) {
         th.appendChild(handle); head.appendChild(th);
     });
     const actionsHead = document.createElement('th'); actionsHead.textContent = 'Actions'; head.appendChild(actionsHead);
-    sortRows('entriesTable', rows).forEach((row) => {
+    const search = clean(entryGridSearchTerm);
+    const filteredRows = search
+        ? rows.filter((row) => [row.owner, row.callName, row.registrationNumber, row.registeredName, row.entryDatesLabel, row.trialMembershipLabel, row.trialSearchText].some((value) => clean(value).includes(search)))
+        : rows;
+    sortRows('entriesTable', filteredRows).forEach((row) => {
         const tr = document.createElement('tr'); tr.dataset.rowId = row.id;
         columns.forEach(([key, label, editable]) => {
             const td = document.createElement('td');
+            td.className = `entry-grid-cell entry-grid-${key}`;
             const draft = entryGridDrafts.get(row.id) || {};
             const booleanKey = ['paid', 'ownerSeparationRequested', 'firstTime', 'certRequired', 'needsLciRegistration'].includes(key);
             const value = draft[key] ?? (booleanKey ? Boolean(row[key]) : row[key] || '');
-            if (!editable) td.textContent = value;
+            if (!editable) {
+                td.textContent = value;
+                if (key === 'trialMembershipLabel' || key === 'entryDatesLabel') td.title = value;
+            }
             else if (key === 'breed' || key === 'className') {
                 const select = document.createElement('select');
                 const options = key === 'breed'
@@ -6666,17 +6862,17 @@ function renderEntryGrid(rows, trial) {
                 options.forEach(([optionValue, label]) => { const option = document.createElement('option'); option.value = optionValue; option.textContent = label; select.appendChild(option); });
                 select.value = value;
                 select.addEventListener('change', () => {
-                    entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), [key]: select.value });
+                    entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), entryGridMemberships: row.entryGridMemberships, [key]: select.value });
                     if (key === 'breed') render();
                 });
                 td.appendChild(select);
             }
             else if (booleanKey) {
                 const input = document.createElement('input'); input.type = 'checkbox'; input.checked = Boolean(value);
-                input.addEventListener('change', () => entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), paid: input.checked })); td.appendChild(input);
+                input.addEventListener('change', () => entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), entryGridMemberships: row.entryGridMemberships, [key]: input.checked })); td.appendChild(input);
             } else {
                 const input = document.createElement('input'); input.type = 'text'; input.value = value; input.title = label;
-                input.addEventListener('input', () => entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), [key]: input.value })); td.appendChild(input);
+                input.addEventListener('input', () => entryGridDrafts.set(row.id, { ...(entryGridDrafts.get(row.id) || {}), entryGridMemberships: row.entryGridMemberships, [key]: input.value })); td.appendChild(input);
             }
             tr.appendChild(td);
         });
@@ -6692,10 +6888,17 @@ async function saveEntryGridChanges() {
     if (!trial || trial.archivedAt) return showMessage(entryMessage, 'Select an active, non-archived trial first.', 'warning');
     if (!entryGridDrafts.size) return showMessage(entryMessage, 'No entry changes are waiting to be saved.', 'warning');
     trials = trials.map((item) => {
-        if (item.id !== trial.id) return item;
+        const changed = (item.entries || []).some((entry) => {
+            if (entryGridDrafts.has(entry.id)) return true;
+            return [...entryGridDrafts.values()].some((draft) => (draft.entryGridMemberships || []).some((membership) => membership.trialId === item.id && membership.entryId === entry.id));
+        });
+        if (!changed) return item;
         let updated = { ...item, entries: (item.entries || []).map((entry) => {
-            const draft = entryGridDrafts.get(entry.id); if (!draft) return entry;
-            return { ...entry, ...draft, paid: draft.paid === undefined ? entry.paid : Boolean(draft.paid), updatedAt: new Date().toISOString() };
+            const direct = entryGridDrafts.get(entry.id);
+            const shared = [...entryGridDrafts.values()].find((draft) => (draft.entryGridMemberships || []).some((membership) => membership.trialId === item.id && membership.entryId === entry.id));
+            const draft = direct || shared;
+            if (!draft) return entry;
+            return { ...entry, ...draft, entryGridMemberships: undefined, paid: draft.paid === undefined ? entry.paid : Boolean(draft.paid), updatedAt: new Date().toISOString() };
         }), updatedAt: new Date().toISOString() };
         updated = syncPaperworkIdentityAfterEntryEdit(item, updated);
         return refreshRunPlanFromPremiumIfLoaded(updated);
@@ -23859,7 +24062,9 @@ function normalizeMappedImportRow(row) {
         pick('needsLciRegistration'),
         currentImportMapping.needsLciRegistration
     );
-    const firstTime = parseYesNo(pick('firstTime')) || parseYesNo(pick('firstAsfaTrial')) || parseYesNo(pick('lciFirstEntry')) || needsLciRegistration;
+    const firstTimeFromSource = Object.entries(row || {}).some(([label, value]) => /first[-\s]*time/i.test(label) && parseYesNo(value))
+        || Object.values(row || {}).some((value) => /^yes\b[\s\S]*first[-\s]*time/i.test(String(value || '').trim()));
+    const firstTime = parseYesNo(pick('firstTime')) || parseYesNo(pick('firstAsfaTrial')) || parseYesNo(pick('lciFirstEntry')) || firstTimeFromSource || needsLciRegistration;
     const rawDocuments = String(pick('documents') || '');
     const mappedDocuments = uniqueNames(rawDocuments.split(/[;\n]+/).map((value) => value.trim()).filter(Boolean));
     const documentUrls = importedDocumentUrls(rawDocuments);
@@ -24262,6 +24467,14 @@ function jotformEmailMappingRow(block, sourceName) {
         }
         row[label] = value;
     });
+    // Keep the separation answer available as a mappable source column even
+    // when an email client flattened the label/value table into one line.
+    if (!Object.keys(row).some((key) => /separate.*(?:hound|entry)/i.test(key))) {
+        const separation = String(block || '').match(/please\s+separate\s+my\s+(?:hounds|entries)\s*[:\-]?\s*(yes|no)\b/i);
+        if (separation) {
+            row['Please Separate My Entries'] = separation[1];
+        }
+    }
     const formDates = jotformEventDatesFromHeading(block);
     if (formDates && !row['Trial Date'] && !row['Entry Date'] && !row.Date) {
         row['Trial Date'] = formDates;
@@ -24270,7 +24483,7 @@ function jotformEmailMappingRow(block, sourceName) {
 }
 
 function shouldAppendJotformContinuation(label, line) {
-    if (!/date|full name of dog|registered name|address|owner|sire|dam|breeder/i.test(label)) {
+    if (!/date|full name of dog|registered name|address|owner|sire|dam|breeder|separate.*(?:hound|entry)/i.test(label)) {
         return false;
     }
     if (isKnownJotformLabel(line) || /^https?:\/\//i.test(line) || /^you can edit/i.test(line)) {
@@ -24291,6 +24504,7 @@ function extractInlineJotformPair(line) {
         'Is this a first-time entry in an ASFA trial? If so, a copy of the official Registration of this hound must accompany this entry unless NGA.',
         'Signature of owner or agent duly authorized to make this entry',
         'Please Separate My Entries',
+        'Please Separate My Hounds',
         'Actual Owner (s)',
         'Registration Number',
         'Registration Type',
@@ -24321,7 +24535,7 @@ function extractInlineJotformPair(line) {
 }
 
 function isKnownJotformLabel(label) {
-    return /^date\b|date of birth|dob\b|call name|registered name|full name of dog|breed|registration|reg #|stake|akc stakes|lci stakes|class|owner|actual owner|handler|address|city|state|zip|postal|country|phone|email|sex\b|sire\b|dam\b|breeder\b|signature|first[- ]time|certificate|attachment|document|entry number/i.test(label);
+    return /^date\b|date of birth|dob\b|call name|registered name|full name of dog|breed|registration|reg #|stake|akc stakes|lci stakes|class|owner|actual owner|handler|address|city|state|zip|postal|country|phone|email|sex\b|sire\b|dam\b|breeder\b|signature|first[- ]time|certificate|attachment|document|entry number|separate.*(?:hound|entry)/i.test(label);
 }
 
 function normalizeJotformPairs(pairs, raw) {
@@ -24332,7 +24546,9 @@ function normalizeJotformPairs(pairs, raw) {
     const registrationNumber = value(/^registration\s*(number|#)$/i, /^reg\s*#/i, /^akc\s*(number|#)$/i, /^asfa\s*(number|#)$/i);
     const registrationType = value(/registration\s*type/i);
     const registry = value(/^registry$/i) || inferRegistry(registrationType, registrationNumber);
-    const firstTime = parseYesNo(value(/first[-\s]*time/i, /first[-\s]*time\s*entry/i));
+    const firstTime = pairs.some((pair) => /first[-\s]*time/i.test(String(pair.label || '')) && parseYesNo(pair.value))
+        || pairs.some((pair) => /^yes\b[\s\S]*first[-\s]*time/i.test(String(pair.value || '').trim()))
+        || /\byes\b[\s\S]{0,120}first[-\s]*time/i.test(String(raw || ''));
     const certRequired = parseYesNo(value(/cert/i, /registration\s*certificate/i, /documentation/i));
     const needsLciRegistration = parseYesNo(value(
         /need.*lci.*registration/i,
@@ -24454,7 +24670,12 @@ function parseImportedEntryDates(value) {
         const high = Math.max(startDay, endDay);
         return Array.from({ length: high - low + 1 }, (_, index) => `${month} ${low + index}, ${year}`);
     }
-    const matches = text.match(/\b(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)?,?\s*(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},\s+\d{4}\b/gi);
+    // Jotform's email renderer can remove the <br> between selected dates. That
+    // leaves values such as "December 28, 2026Tuesday, December 29, 2026".
+    // A normal word-boundary cannot start the second match because the year and
+    // weekday are adjacent word characters, so deliberately omit the boundary
+    // here. Month names are distinctive enough to avoid false partial matches.
+    const matches = text.match(/(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)?,?\s*(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},\s+\d{4}/gi);
     if (matches && matches.length) {
         return matches.map((match) => match.replace(/^(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+/i, '').trim());
     }
@@ -24495,15 +24716,34 @@ function normalizeImportDate(value) {
 }
 
 function entryDatesLabel(entry, trial) {
-    if (Array.isArray(entry.entryDates) && entry.entryDates.length) {
-        return entry.entryDates.join(', ');
-    }
-    if (entry.trialDates) {
-        return entry.trialDates;
-    }
-    if (trial && trial.startsOn && trial.endsOn && trial.endsOn !== trial.startsOn) {
-        return `${trial.startsOn} to ${trial.endsOn}`;
-    }
+    const memberships = (Array.isArray(trials) ? trials : [])
+        .filter((candidateTrial) => !candidateTrial.archivedAt)
+        .map((candidateTrial) => {
+            const match = (candidateTrial.entries || []).find((candidate) => sameHoundEntry(candidate, entry));
+            return match ? { trial: candidateTrial, entry: match } : null;
+        })
+        .filter(Boolean);
+    const dates = memberships.flatMap(({ trial: candidateTrial, entry: match }) => {
+        const selected = Array.isArray(match.entryDates) && match.entryDates.length
+            ? match.entryDates
+            : parseImportedEntryDates(match.trialDates || '');
+        if (selected.length) return selected.map(normalizeImportDate).filter(Boolean);
+        if (candidateTrial.startsOn && candidateTrial.endsOn) {
+            const start = parseTrialDate(candidateTrial.startsOn);
+            const end = parseTrialDate(candidateTrial.endsOn);
+            if (start && end && start <= end && daysBetween(start, end) <= 31) {
+                return Array.from({ length: daysBetween(start, end) + 1 }, (_, index) => {
+                    const date = new Date(start.getTime() + index * 86400000);
+                    return date.toISOString().slice(0, 10);
+                });
+            }
+        }
+        return [candidateTrial.startsOn || candidateTrial.endsOn || ''];
+    });
+    const uniqueDates = uniqueNames(dates.filter(Boolean)).sort();
+    if (uniqueDates.length) return uniqueDates.join(', ');
+    if (Array.isArray(entry.entryDates) && entry.entryDates.length) return entry.entryDates.join(', ');
+    if (entry.trialDates) return entry.trialDates;
     return trial && trial.startsOn ? trial.startsOn : '';
 }
 
@@ -24517,11 +24757,49 @@ function entryTrialMembershipLabel(entry) {
             if (!match) {
                 return;
             }
-            const date = trial.startsOn || entryDatesLabel(match, trial);
-            const name = trial.trialName || 'Untitled trial';
-            memberships.push([name, date, match.className].filter(Boolean).join(' | '));
+            const date = trial.startsOn || trial.endsOn || (match.entryDates || [])[0];
+            memberships.push({ date, label: [trialDayLabel(date), match.className].filter(Boolean).join(' · ') });
         });
-    return memberships.join('; ');
+    const dateValue = (value) => {
+        const normalized = normalizeImportDate(value);
+        const parsed = normalized ? parseTrialDate(normalized) : new Date(value || '');
+        return parsed && !Number.isNaN(parsed.getTime()) ? parsed.getTime() : Number.MAX_SAFE_INTEGER;
+    };
+    return Array.from(new Set(memberships.sort((left, right) => dateValue(left.date) - dateValue(right.date)).map((item) => item.label).filter(Boolean))).join('\n');
+}
+
+function shortEntryDate(value) {
+    const date = parseTrialDate(normalizeImportDate(value));
+    return date ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : String(value || '');
+}
+
+function trialDayLabel(value) {
+    const date = parseTrialDate(normalizeImportDate(value));
+    if (!date) return String(value || 'Trial');
+    return date.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+function compactDateList(values) {
+    const labels = values.map(shortEntryDate);
+    if (labels.length < 3) return labels.join(', ');
+    const first = parseTrialDate(values[0]);
+    const last = parseTrialDate(values[values.length - 1]);
+    const contiguous = first && last && daysBetween(first, last) === values.length - 1;
+    return contiguous ? `${shortEntryDate(values[0])}–${shortEntryDate(values[values.length - 1])}` : labels.join(', ');
+}
+
+function compactDayList(values) {
+    const labels = values.map(trialDayLabel);
+    if (labels.length < 3) return labels.join(', ');
+    const first = parseTrialDate(values[0]);
+    const last = parseTrialDate(values[values.length - 1]);
+    const contiguous = first && last && daysBetween(first, last) === values.length - 1;
+    return contiguous ? `${labels[0]}–${labels[labels.length - 1]}` : labels.join(', ');
+}
+
+function compactTrialName(value) {
+    const text = String(value || 'Untitled trial').replace(/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+\d{1,2}(?:st|nd|rd|th)?\s+/i, '').trim();
+    return text.length > 34 ? `${text.slice(0, 31).trimEnd()}…` : text;
 }
 
 function inferredEntryDocumentType(entry, record, genericIndex) {
@@ -27020,6 +27298,7 @@ document.getElementById('entryOwnerSeparationGroup').addEventListener('input', (
 });
 document.getElementById('houndDatabaseSearch').addEventListener('input', render);
 document.getElementById('saveEntryGridButton')?.addEventListener('click', saveEntryGridChanges);
+document.getElementById('printEntryGridQuickCountButton')?.addEventListener('click', printEntryGridQuickCount);
 document.getElementById('addEntryButton').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     if (button.disabled) {

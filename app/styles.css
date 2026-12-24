@@ -857,11 +857,31 @@ h2 {
 .trial-form:has(#entriesGridTable) {
     max-width: none;
     width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
 }
 
 .trial-form:has(#entriesGridTable) .table-wrap {
+    display: block;
+    max-width: calc(100vw - 48px);
+    min-width: 0;
+    width: 100%;
+    overflow-x: auto !important;
+    overflow-y: hidden;
+}
+
+.trial-form:has(#entriesGridTable) .entry-grid-toolbar {
+    display: block;
     max-width: 100%;
-    overflow-x: auto;
+    min-width: 0;
+    width: 100%;
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    white-space: nowrap;
+}
+
+.trial-form:has(#entriesGridTable) .entry-grid-toolbar > * {
+    max-width: none;
 }
 
 body:has(.trial-guide-card[open]) .workspace {
@@ -2307,14 +2327,23 @@ tr.roll-call-print-needs-documents > td {
 
 .entry-form-card .inline-entry:last-child,
 .entry-add-panel .quick-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    min-width: 0;
+    overflow: hidden;
     margin-bottom: 0;
 }
 
 .entry-add-panel {
+    min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
     gap: 16px;
+}
+
+.trial-form:has(#entriesGridTable) .entry-grid-toolbar,
+.trial-form:has(#entriesGridTable) .table-wrap {
+    contain: inline-size;
 }
 
 .entry-add-panel p {
@@ -2410,6 +2439,7 @@ th.sortable:hover {
 }
 
 #entriesGridTable {
+    display: table;
     table-layout: auto;
     width: max-content;
     min-width: 1800px;
@@ -2435,6 +2465,13 @@ th.sortable:hover {
 .entry-grid-resizable-header {
     position: relative;
     min-width: 80px;
+    cursor: grab;
+}
+
+.entry-grid-resizable-header:active,
+.entry-grid-column-dragging {
+    cursor: grabbing;
+    opacity: .65;
 }
 
 .entry-grid-resize-handle {
@@ -2449,6 +2486,66 @@ th.sortable:hover {
 
 .entry-grid-resize-handle:hover {
     background: var(--accent);
+}
+
+.entry-grid-trial-filter {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.entry-grid-trial-choice {
+    margin: 0;
+    max-width: 220px;
+}
+
+.entry-grid-trial-selection {
+    flex-basis: 100%;
+    color: var(--accent-dark);
+    font-weight: 700;
+    margin-left: 4px;
+    white-space: normal;
+}
+
+.entry-grid-search {
+    align-items: center;
+    display: inline-flex;
+    gap: 6px;
+    margin-left: 24px;
+    white-space: nowrap;
+}
+
+.entry-grid-search input {
+    min-width: 440px;
+    width: 440px;
+}
+
+#entryGridTrialSummary {
+    flex-basis: 100%;
+}
+
+#entriesGridTable {
+    margin-right: 80px;
+}
+
+/* Keep the quick-edit grid readable even when an event has a long title. */
+#entriesGridTable .entry-grid-entryDatesLabel {
+    min-width: 125px;
+    white-space: nowrap;
+}
+
+#entriesGridTable .entry-grid-trialMembershipLabel {
+    max-width: 360px;
+    min-width: 240px;
+    line-height: 1.35;
+    white-space: pre-line;
+}
+
+#entriesGridTable .entry-grid-trialMembershipLabel,
+#entriesGridTable .entry-grid-entryDatesLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 tbody tr:last-child td {

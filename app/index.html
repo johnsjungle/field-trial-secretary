@@ -680,9 +680,12 @@
                         <button type="button" class="secondary" id="addEntryButton">Add Entry</button>
                     </div>
                     <div class="entry-grid-toolbar">
-                        <div><strong>Quick Edit Entries</strong><span class="field-note">Choose columns, edit cells directly, then save all changes at once.</span></div>
+                        <div><strong>Quick Edit Entries</strong><span class="field-note">Choose columns, drag headers to reorder, edit cells directly, then save all changes at once.</span></div>
+                        <div class="entry-grid-trial-filter"><strong>View trials:</strong><div id="entryGridTrialFilter"></div><span id="entryGridTrialSelection" class="entry-grid-trial-selection"></span><span id="entryGridTrialSummary" class="field-note"></span></div>
+                        <button type="button" class="secondary small" id="printEntryGridQuickCountButton">Print Quick Count Report</button>
                         <div class="entry-grid-columns" id="entryGridColumns"></div>
                         <button type="button" class="primary small" id="saveEntryGridButton">Save All Entry Changes</button>
+                        <label class="entry-grid-search"><span>Find dog</span><input id="entryGridSearch" type="search" placeholder="Owner, call name, registration, or registered name"></label>
                     </div>
                     <div class="table-wrap">
                         <table id="entriesGridTable">
@@ -2105,7 +2108,7 @@
     <script src="bie_rounds.js?v=20260913-bie-balanced-courses"></script>
     <script src="test_trial_tools.js"></script>
     <script src="updates.js?v=20260930-halo-brand"></script>
-    <script src="script.js?v=20261221-entry-grid"></script>
+    <script src="script.js?v=20261221-entry-grid-search-sort"></script>
     <script src="hound_database_import.js?v=20260810-mac-file-picker"></script>
     <script src="help.js?v=20260930-qc-book"></script>
     <script src="system_tests.js?v=20261102-tie-ribbons"></script>
