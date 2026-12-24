@@ -199,8 +199,24 @@ jobs:
     steps: &mac_steps
       - name: Check out source
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install uv for the local Mac
+        if: runner.environment == 'self-hosted'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Set up isolated Python without administrator access
+        if: runner.environment == 'self-hosted'
+        run: |
+          uv python install 3.12
+          uv venv --managed-python --python 3.12 --seed "$RUNNER_TEMP/fts-venv"
+          echo "$RUNNER_TEMP/fts-venv/bin" >> "$GITHUB_PATH"
 
       - name: Set up Python
+        if: runner.environment != 'self-hosted'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -232,6 +248,13 @@ jobs:
 
           printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$CERTIFICATE_PATH"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "MACOS_SIGNING_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          if [[ "${{ runner.environment }}" == self-hosted ]]; then
+            for ca in DeveloperIDG2CA DeveloperIDCA; do
+              curl -fsS --retry 3 "https://www.apple.com/certificateauthority/$ca.cer" -o "$RUNNER_TEMP/$ca.cer"
+              security import "$RUNNER_TEMP/$ca.cer" -k "$KEYCHAIN_PATH" -t cert
+            done
+          fi
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security import "$CERTIFICATE_PATH" \
@@ -255,7 +278,6 @@ jobs:
           fi
 
           echo "MACOS_SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
-          echo "MACOS_SIGNING_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
           echo "MACOS_SIGNED=true" >> "$GITHUB_ENV"
           echo "Developer ID signing identity configured."
 
