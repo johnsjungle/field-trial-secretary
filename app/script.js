@@ -6723,6 +6723,47 @@ function quickCountBreakdown(entries) {
     }).join('') || '<tr><td colspan="3">No entries</td></tr>';
 }
 
+function quickCountMatrixData(selected) {
+    const dayEntries = new Map();
+    selected.forEach((trial) => {
+        quickCountTrialDays(trial).forEach((day) => {
+            if (!dayEntries.has(day)) dayEntries.set(day, []);
+            dayEntries.get(day).push(...quickCountEntriesForDay(trial, day));
+        });
+    });
+    const days = [...dayEntries.keys()].sort((left, right) => String(left).localeCompare(String(right)));
+    const rows = new Map();
+    days.forEach((day) => {
+        const grouped = new Map();
+        (dayEntries.get(day) || []).forEach((entry) => {
+            const breed = runGroupBreedForEntry(entry) || entry.breed || 'Unspecified breed';
+            const stake = entry.className || 'Unspecified stake';
+            const key = `${breed}|||${stake}`;
+            grouped.set(key, (grouped.get(key) || 0) + 1);
+        });
+        grouped.forEach((count, key) => {
+            const row = rows.get(key) || { counts: new Map(), total: 0 };
+            row.counts.set(day, count);
+            row.total += count;
+            rows.set(key, row);
+        });
+    });
+    const stakeOrder = (value) => {
+        const normalized = clean(value);
+        if (normalized === 'OPEN') return 1;
+        if (normalized === 'FIELDCHAMPION' || normalized === 'FCH') return 2;
+        if (normalized === 'VETERAN' || normalized === 'VETS') return 3;
+        if (normalized.startsWith('LCI')) return 4;
+        return 5;
+    };
+    const orderedRows = [...rows.entries()].sort(([left], [right]) => {
+        const [leftBreed, leftStake] = left.split('|||');
+        const [rightBreed, rightStake] = right.split('|||');
+        return leftBreed.localeCompare(rightBreed) || stakeOrder(leftStake) - stakeOrder(rightStake) || leftStake.localeCompare(rightStake);
+    });
+    return { days, rows: orderedRows };
+}
+
 function escapeQuickCountHtml(value) {
     return String(value || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 }
@@ -6730,17 +6771,22 @@ function escapeQuickCountHtml(value) {
 function printEntryGridQuickCount() {
     const selected = entryGridTrials(getSelectedTrial()).filter((trial) => entryGridTrialIds.has(trial.id));
     if (!selected.length) return showMessage(entryMessage, 'Select at least one trial to print a quick count.', 'warning');
-    const sections = selected.map((trial) => {
-        const days = quickCountTrialDays(trial);
-        const daySections = days.map((day) => {
-            const entries = quickCountEntriesForDay(trial, day);
-            return `<h3>${escapeQuickCountHtml(shortEntryDate(day))} — Total: ${entries.length}</h3><table><thead><tr><th>Breed</th><th>Stake</th><th>Dogs</th></tr></thead><tbody>${quickCountBreakdown(entries)}</tbody></table>`;
-        }).join('');
-        return `<section><h2>${escapeQuickCountHtml(trial.trialName || 'Untitled trial')}</h2>${daySections}<p class="total">Trial total: ${(trial.entries || []).length}</p></section>`;
+    const { days, rows } = quickCountMatrixData(selected);
+    const dayHeaders = days.map((day) => `<th>${escapeQuickCountHtml(shortEntryDate(day))}</th>`).join('');
+    const body = rows.length ? rows.map(([key, row]) => {
+        const [breed, stake] = key.split('|||');
+        const cells = days.map((day) => `<td>${row.counts.get(day) || ''}</td>`).join('');
+        return `<tr><td>${escapeQuickCountHtml(breed)}</td><td>${escapeQuickCountHtml(stake)}</td>${cells}<td>${row.total}</td></tr>`;
+    }).join('') : `<tr><td colspan="${days.length + 3}">No entries</td></tr>`;
+    const dayTotalRow = days.map((day) => {
+        const total = rows.reduce((sum, [, row]) => sum + (row.counts.get(day) || 0), 0);
+        return `<td>${total || ''}</td>`;
     }).join('');
+    const selectedLabel = selected.map((trial) => trialDayLabel(trial.startsOn || trial.endsOn)).filter(Boolean).join(' • ');
+    const sections = `<section><h2>${escapeQuickCountHtml(compactTrialName(selected[0].trialName || 'Selected trials'))}</h2><p class="meta">Days included: ${escapeQuickCountHtml(selectedLabel)}</p><table><thead><tr><th>Breed</th><th>Stake</th>${dayHeaders}<th>Total</th></tr></thead><tbody>${body}<tr class="totals"><th colspan="2">Daily total</th>${dayTotalRow}<th>${rows.reduce((sum, [, row]) => sum + row.total, 0)}</th></tr></tbody></table></section>`;
     const report = window.open('', '_blank');
     if (!report) return showMessage(entryMessage, 'The report window was blocked. Allow pop-ups for HALO and try again.', 'warning');
-    report.document.write(`<!doctype html><html><head><title>Quick Entry Count Report</title><style>body{font-family:Arial,sans-serif;margin:28px;color:#172f3a}h1{margin:0 0 20px}h2{border-bottom:2px solid #176b5d;padding-bottom:6px}h3{margin:16px 0 5px}section{break-after:page}table{border-collapse:collapse;width:100%;margin-bottom:12px}th,td{border:1px solid #b8c7c5;padding:6px;text-align:left}th{background:#e9f0ee}.total{font-weight:bold;font-size:15px}</style></head><body><h1>Quick Breed/Stake Count Report</h1><p>Informal planning count — no dog names included.</p>${sections}</body></html>`);
+    report.document.write(`<!doctype html><html><head><title>Quick Entry Count Report</title><style>@page{size:landscape;margin:0.35in}body{font-family:Arial,sans-serif;margin:0;color:#172f3a;font-size:10px}h1{margin:0 0 6px;font-size:18px}h2{border-bottom:2px solid #176b5d;padding-bottom:4px;margin:8px 0 3px;font-size:14px}.meta{margin:0 0 7px;color:#526b70}section{break-after:page}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #b8c7c5;padding:3px 4px;text-align:center;white-space:nowrap}th{background:#e9f0ee}th:first-child,td:first-child{text-align:left;width:20%}th:nth-child(2),td:nth-child(2){text-align:left;width:15%}th:not(:first-child):not(:nth-child(2)),td:not(:first-child):not(:nth-child(2)){width:auto}.totals th,.totals td{font-weight:bold;background:#f3f7f6}</style></head><body><h1>Quick Breed/Stake Count Report</h1><p>Informal planning count — no dog names included.</p>${sections}</body></html>`);
     report.document.close(); report.focus(); setTimeout(() => report.print(), 250);
 }
 
