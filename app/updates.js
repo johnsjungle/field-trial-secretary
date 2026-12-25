@@ -1,4 +1,5 @@
 let programUpdateState=null, programUpdateTimer=null, programUpdateAutoInstall=false, programUpdateInstallRequested=false;
+let pendingRestartVersion = '', updateStatusFailures = 0;
 let versionBrowserStarted=false, versionBrowserIndex=null, versionBrowserOnline=false;
 function compareReleaseVersions(a,b) {
     const parse=v=>/^\d+(?:\.\d+)+$/.test(String(v)) ? String(v).split('.').map(Number) : null;
@@ -38,6 +39,10 @@ function renderVersionBrowser() {
             if(programUpdateState?.supported && compareReleaseVersions(release.version,appVersionInfo.version)>0 && release.updates?.[programUpdateState.platform]) {
                 const button=document.createElement('button');button.type='button';button.textContent=`Update Program to v${release.version}`;
                 button.disabled=['preparing','ready','installing'].includes(programUpdateState.phase);
+                if (programUpdateState.version === release.version && button.disabled) {
+                    button.textContent = programUpdateState.phase === 'preparing' ? 'Preparing update…' :
+                        programUpdateState.phase === 'installing' ? 'Installing and restarting…' : 'Update ready';
+                }
                 button.addEventListener('click',()=>startAutomaticProgramUpdate(release.version));links.appendChild(button);
             }
             for(const [key,label] of [['windows','Download Windows'],['linuxAppImage','Download Ubuntu — AppImage'],['linuxDeb','Download Ubuntu — .deb'],['appleSilicon','Download Mac — Apple Silicon'],['intel','Download Mac — Intel']]){const link=versionLink(label,release.downloads?.[key]);if(link)links.appendChild(link);}
@@ -59,6 +64,7 @@ async function initializeVersionBrowser(){
 }
 async function checkAvailableVersions(){
     const button=document.getElementById('checkVersionsButton');button.disabled=true;
+    if (!programUpdateState || updateStatusFailures) refreshProgramUpdate();
     document.getElementById('versionCheckMessage').textContent='Checking for updates…';
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
     try{
@@ -73,55 +79,120 @@ async function checkAvailableVersions(){
 }
 
 function startAutomaticProgramUpdate(version) {
-    programUpdateAutoInstall=true;
-    programUpdateInstallRequested=false;
-    programUpdateAction('prepare',{version});
-}
-function installPreparedUpdate() {
-    if(!programUpdateAutoInstall || programUpdateInstallRequested || programUpdateState?.phase!=='ready' || !programUpdateState.token)return;
-    programUpdateInstallRequested=true;
-    programUpdateAction('install',{token:programUpdateState.token});
+    if (['preparing','ready','installing'].includes(programUpdateState?.phase)) return;
+    programUpdateAutoInstall = true;
+    programUpdateInstallRequested = false;
+    programUpdateState = {...programUpdateState, phase:'preparing', version, message:'Checking the verified download for v' + version + '…'};
+    renderProgramUpdate();
+    renderVersionBrowser();
+    return programUpdateAction('prepare', {version});
 }
 
-async function programUpdateAction(action,payload={}) {
+function showUpdateFailure(message) {
+    programUpdateAutoInstall = false;
+    programUpdateInstallRequested = false;
+    pendingRestartVersion = '';
+    const detail = 'HALO update failed. ' + message;
+    programUpdateState = {...programUpdateState, phase:programUpdateState?.phase === 'ready' ? 'ready' : 'error', message:detail};
+    renderProgramUpdate();
+    renderVersionBrowser();
+    if (typeof showActionToast === 'function') showActionToast(detail, 'error', 10000);
+}
+
+function acceptUpdateState(state) {
+    updateStatusFailures = 0;
+    programUpdateState = state;
+    if (state.phase === 'error') return showUpdateFailure(state.message || 'Check the download and try again.');
+    renderProgramUpdate();
+    if (versionBrowserIndex) renderVersionBrowser();
+    if (state.phase === 'ready' && programUpdateAutoInstall && !programUpdateInstallRequested && state.token) {
+        return programUpdateAction('install', {token:state.token});
+    }
+    scheduleProgramUpdate();
+}
+
+async function programUpdateAction(action, payload = {}) {
+    clearTimeout(programUpdateTimer);
+    if (action === 'install') {
+        if (programUpdateInstallRequested) return;
+        programUpdateInstallRequested = true;
+        pendingRestartVersion = programUpdateState.version;
+        programUpdateState.message = 'Backing up the trial database before installation…';
+        renderProgramUpdate();
+    }
     try {
-        const response=await fetch(`/api/update-${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-        const result=await response.json();if(!response.ok || !result.ok)throw new Error(result.error || 'Update request failed.');
-        programUpdateState=result;renderProgramUpdate();renderVersionBrowser();
-        if(programUpdateState.phase==='ready')installPreparedUpdate();
-        scheduleProgramUpdate();
-    } catch(error) {
-        programUpdateAutoInstall=false;programUpdateInstallRequested=false;
-        if(programUpdateState){programUpdateState={...programUpdateState,message:error.message};renderProgramUpdate();renderVersionBrowser();}
-        else document.getElementById('programUpdateStatus').textContent=error.message;
+        const response = await fetch('/api/update-' + action, {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) return showUpdateFailure(result.error || 'Update request failed.');
+        acceptUpdateState(result);
+    } catch (error) {
+        // The server may close the connection during restart. Never repeat an install POST.
+        if (action === 'install' && pendingRestartVersion) {
+            programUpdateState = {...programUpdateState, phase:'installing', message:'Waiting for HALO to restart…'};
+            renderProgramUpdate();
+            scheduleProgramUpdate();
+        } else showUpdateFailure(error.message);
     }
 }
+
 function scheduleProgramUpdate() {
     clearTimeout(programUpdateTimer);
-    if(['preparing','installing'].includes(programUpdateState?.phase))programUpdateTimer=setTimeout(refreshProgramUpdate,2000);
-}
-async function refreshProgramUpdate() {
-    try {
-        const response=await fetch('/api/update-status',{cache:'no-store'});if(!response.ok)throw new Error();
-        programUpdateState=await response.json();renderProgramUpdate();if(versionBrowserIndex)renderVersionBrowser();
-        if(programUpdateState.phase==='ready')installPreparedUpdate();
-        scheduleProgramUpdate();
-    } catch {
-        document.getElementById('programUpdateStatus').textContent=programUpdateState?.phase==='installing'?'Application restarting. This page will reconnect automatically.':'Automatic installation is unavailable. Use the download links below.';
-        if(programUpdateState?.phase==='installing')programUpdateTimer=setTimeout(refreshProgramUpdate,2000);
+    if (['preparing','installing'].includes(programUpdateState?.phase)) {
+        programUpdateTimer = setTimeout(refreshProgramUpdate, 2000);
     }
 }
+
+async function refreshProgramUpdate() {
+    try {
+        const response = await fetch('/api/update-status', {cache:'no-store'});
+        if (!response.ok) throw new Error('Could not check update status.');
+        const state = await response.json();
+        if (!state.ok) throw new Error(state.error || 'Could not read update status.');
+        // Only a restart requested by this page may reload it. An old lastResult
+        // must never trigger another reload when Admin opens.
+        if (pendingRestartVersion && state.phase === 'idle') {
+            const version = await fetch('/api/version', {cache:'no-store'});
+            if (!version.ok) throw new Error('Waiting for the restarted app.');
+            const running = (await version.json()).appVersion?.version;
+            if (running === pendingRestartVersion) {
+                pendingRestartVersion = '';
+                window.location.reload();
+                return;
+            }
+            if (state.lastResult?.phase === 'error' && state.lastResult.version === pendingRestartVersion) {
+                return showUpdateFailure(state.lastResult.message);
+            }
+            throw new Error('Waiting for the new version.');
+        }
+        if (pendingRestartVersion && state.phase === 'ready') {
+            return showUpdateFailure('Installation did not start. Retry Install and Restart or cancel the update.');
+        }
+        acceptUpdateState(state);
+    } catch (error) {
+        updateStatusFailures++;
+        const busy = ['preparing','installing'].includes(programUpdateState?.phase);
+        if (busy && updateStatusFailures < 90) {
+            programUpdateState.message = pendingRestartVersion ? 'Waiting for HALO to restart…' : 'Reconnecting to the updater…';
+            renderProgramUpdate();
+            scheduleProgramUpdate();
+            return;
+        }
+        if (busy) return showUpdateFailure('Lost contact with HALO. Check the running version before retrying.');
+        document.getElementById('programUpdateStatus').textContent = 'Automatic installation is unavailable. Check for Updates to retry or use the download links.';
+    }
+}
+
 function renderProgramUpdate() {
     const box=document.getElementById('programUpdateStatus');box.replaceChildren();
     const state=programUpdateState;
     box.appendChild(document.createTextNode(state.supported?(state.message || state.lastResult?.message || 'Select Update Program when a newer verified release is available.'):state.reason));
-    if(state.phase==='ready' && !programUpdateAutoInstall) {
+    box.dataset.phase = state.phase;
+    if(state.phase==='ready' && !programUpdateAutoInstall && !programUpdateInstallRequested) {
         for(const [label,action] of [['Install and Restart','install'],['Cancel Update','cancel']]) {
             const button=document.createElement('button');button.type='button';button.textContent=label;
             button.addEventListener('click',()=>programUpdateAction(action,{token:state.token}));box.appendChild(button);
         }
     }
-    // The updater launches the new program itself. Do not reload merely because
-    // an older completed-update result is still present; doing so can create a
-    // restart loop when the Updates page is opened on another machine.
 }

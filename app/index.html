@@ -6,7 +6,7 @@
     <title>HALO</title>
     <link rel="icon" href="assets/halo-icon.png" type="image/png">
     <link rel="shortcut icon" href="assets/halo-icon.ico">
-    <link rel="stylesheet" href="styles.css?v=20261221-entry-grid-layout">
+    <link rel="stylesheet" href="styles.css?v=update-status-1">
 </head>
 <body>
     <div class="startup-splash" id="startupSplash" aria-hidden="true">
@@ -646,6 +646,7 @@
                                 <label class="switch"><input id="entryAkcQc" type="checkbox"> <span>Also enter Qualified Courser (QC)</span></label>
                                 <p class="field-note">These create separate pass/fail test entries and do not place the hound in another competitive stake.</p>
                             </div>
+                            <label class="switch"><input id="entryCourserRequired" type="checkbox"> <span>Courser certificate required for this entry</span></label>
                             <div class="grid two" id="entryFirstTimeDocs">
                                 <label>
                                     Registration certificate
@@ -683,6 +684,7 @@
                         <div><strong>Quick Edit Entries</strong><span class="field-note">Choose columns, drag headers to reorder, edit cells directly, then save all changes at once.</span></div>
                         <div class="entry-grid-trial-filter"><strong>View trials:</strong><div id="entryGridTrialFilter"></div><span id="entryGridTrialSelection" class="entry-grid-trial-selection"></span><span id="entryGridTrialSummary" class="field-note"></span></div>
                         <button type="button" class="secondary small" id="printEntryGridQuickCountButton">Print Quick Count Report</button>
+                        <button type="button" class="secondary small" id="reviewRepeatedFirstTimeButton" hidden>Review Repeat First-Time Entries</button>
                         <div class="entry-grid-columns" id="entryGridColumns"></div>
                         <button type="button" class="primary small" id="saveEntryGridButton">Save All Entry Changes</button>
                         <label class="entry-grid-search"><span>Find dog</span><input id="entryGridSearch" type="search" placeholder="Owner, call name, registration, or registered name"></label>
@@ -1257,7 +1259,7 @@
                     <p class="field-note">When selected, Update Hound Entries creates a running-order row for every eligible breed so judges and workers can be assigned before late entries arrive.</p>
                     <details class="inline-tool-panel">
                         <summary>Import Premium Judge Assignments</summary>
-                        <p class="field-note">Paste a judge table or load a clear picture of the Judges & Assignments grid. Review and correct the matrix before saving. Assignments apply to entered groups, or to every eligible group when the all-breeds option is selected.</p>
+                        <p class="field-note">Paste a table or screenshot, or choose a grid image. Include weekdays and breed headings. Click Read &amp; Preview, check the judges, then select the trial dates below the matrix. Assignments apply to entered groups, or to every eligible group when the all-breeds option is selected.</p>
                         <p class="field-note" id="premiumJudgeAssignmentsStatus">No premium judge matrix loaded.</p>
                         <textarea id="premiumJudgeAssignmentsText" rows="7" placeholder="Paste a tab-delimited or Markdown table here. Include day names, judge names, breed headers, and S/X/* marks. You may also paste an image directly into this box."></textarea>
                         <div class="button-row">
@@ -1271,7 +1273,7 @@
                         <div class="premium-grid-preview" id="premiumJudgeGridPreview"></div>
                         <div class="premium-matrix-review" id="premiumJudgeMatrixReview"></div>
                         <div class="button-row">
-                            <button type="button" class="secondary small" id="importPremiumJudgesButton" disabled>Save & Apply Matrix</button>
+                            <button type="button" class="secondary small" id="importPremiumJudgesButton" disabled>Save &amp; Apply to Current Trial Only</button>
                             <button type="button" class="secondary small" id="applyPremiumJudgesButton">Apply Saved Matrix</button>
                             <button type="button" class="secondary small" id="removePremiumJudgesButton">Remove Saved Matrix</button>
                             <button type="button" class="secondary small" id="clearPremiumJudgesButton">Clear Import</button>
@@ -2085,8 +2087,8 @@
                     <p id="versionCheckMessage" role="status" aria-live="polite">Check online for newer releases, or browse the bundled version list.</p>
                     <div id="versionFolderLink"></div>
                     <p class="field-note">Select Update Program on a newer release. The app downloads and verifies the files, backs up your database, closes, installs the program files, and restarts automatically. Your trial database stays in place.</p>
-                    <div id="availableVersions"></div>
                     <div id="programUpdateStatus" role="status" aria-live="polite"></div>
+                    <div id="availableVersions"></div>
                 </section>
 
                 <footer class="actions" data-tab="setup">
@@ -2107,10 +2109,25 @@
     <script src="bie.js?v=20260913-bie-balanced-courses"></script>
     <script src="bie_rounds.js?v=20260913-bie-balanced-courses"></script>
     <script src="test_trial_tools.js"></script>
-    <script src="updates.js?v=20260930-halo-brand"></script>
-    <script src="script.js?v=20261221-hound-suggestions"></script>
+    <script src="updates.js?v=verified-restart-1"></script>
+    <script src="script.js?v=entry-days-1"></script>
     <script src="hound_database_import.js?v=20260810-mac-file-picker"></script>
     <script src="help.js?v=20260930-qc-book"></script>
-    <script src="system_tests.js?v=20261102-tie-ribbons"></script>
+    <script src="system_tests.js?v=entry-days-1"></script>
+    <dialog id="entryDayEditor" aria-labelledby="entryDayTitle">
+        <h2 id="entryDayTitle">Edit by day</h2>
+        <p>Only changed dates will be saved. A courser certificate can be requested without marking the dog as a first-time entry.</p>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Trial day</th><th>Breed</th><th>Stake</th><th>Paid</th><th>First-time entry</th><th>Courser certificate required</th><th>Courser certificate</th></tr></thead>
+                <tbody id="entryDayRows"></tbody>
+            </table>
+        </div>
+        <p id="entryDayNote" role="status"></p>
+        <div class="button-row">
+            <button type="button" id="saveEntryDays" class="primary">Save changed days</button>
+            <button type="button" id="cancelEntryDays" class="secondary">Cancel</button>
+        </div>
+    </dialog>
 </body>
 </html>

@@ -57,6 +57,54 @@
             assert(parsed.assignmentsByDay.Sunday.CE[0].judge === 'Kathy', 'Mixed-case Ce heading was not recognized.');
             return 'Markdown table, multi-word names, mixed-case marks, and premium aliases retained';
         }));
+        results.push(check('premium-by-date', 'Judges & Assignments', 'Printed dates and paired judges stay with their trial', () => {
+            const parsed = parsePremiumJudgeGrids([
+                {day: 'Thursday', heading: 'THURSDAY, DECEMBER 31', rowMarks: [{name: 'Judge A', codes: ['BA']}]},
+                {day: 'Friday', heading: 'FRIDAY, JANUARY 1', rowMarks: [
+                    {name: 'Judge B', codes: ['BA']}, {name: 'Judge C', codes: ['BA']},
+                ]},
+            ]);
+            const first = {id: 'a', startsOn: '2026-12-31', trialName: 'Winter', clubName: 'Club', association: 'ASFA'};
+            const last = {...first, id: 'b', startsOn: '2027-01-01', entries: [{breed: 'BA', className: 'Open'}]};
+            const targets = premiumTrialTargets(first, [last, first, {...last, archivedAt: 'locked'},
+                {...last, preliminaryDraw: {groups: [{}]}}, {...last, clubName: 'Other'},
+                {...last, startsOn: '2026-12-25'}, {...last, association: 'AKC'}], parsed, parsed.dates);
+            same(targets.map(t => t.trial.id), ['a', 'b'], 'Wrong trial dates selected.');
+            const saved = preparePremiumTrial(last, 'Friday', parsed.assignmentsByDay.Friday, 'image');
+            same(saved.premiumJudgeAssignments.judges, ['Judge B', 'Judge C'], 'Wrong judges saved.');
+            same([saved.runPlan[0].judge1, saved.runPlan[0].judge2], ['Judge B', 'Judge C'], 'Paired assignment lost.');
+            assert(!last.premiumJudgeAssignments, 'Preview changed a trial.');
+            return 'Checked year boundary, duplicate weekdays, protected trials and paired judges';
+        }));
+        results.push(check('first-import-date', 'Entries', 'First-time paperwork follows the earliest entered date', () => {
+            const trials = ['2027-01-02', '2027-01-01', '2026-12-31', '2026-12-30'].map(date =>
+                ({id: date, startsOn: date, endsOn: date, association: 'ASFA', trialName: 'Winter'}));
+            const entry = {houndId: 'dog', firstTime: true, className: 'Singles', importedAt: 'batch',
+                certRequired: true, documentStatus: 'needed', needsDocumentUpload: true,
+                normalizedEntryDates: ['2027-01-02', '2026-12-31', '2026-12-30']};
+            trials[3].archivedAt = 'locked';
+            const ids = firstImportTrialIds([{entry}], trials, trials[0].id);
+            same(ids.get('ASFA|dog'), '2026-12-31', 'Wrong date for first-time paperwork.');
+            const later = laterImportedEntry(entry);
+            assert(!later.firstTime && !entryNeedsDocuments(later), 'Repeat paperwork requested.');
+            assert(laterImportedEntry({...entry, explicitCertificate: true}).certRequired, 'Independent certificate lost.');
+            trials[2].entries = [{...entry, documentStatus: 'received', registrationCertDocumentId: 'doc'}];
+            trials[0].entries = [entry];
+            const groups = repeatedFirstTimeImports(trials, trials[0]);
+            same(groups.map(g => g.later.map(row => row.trial.id)), [['2027-01-02']], 'Wrong repeat correction.');
+            assert(entry.firstTime, 'Preview modified the original.');
+            return 'Checked reversed dates, archives, skipped days and document flags';
+        }));
+        results.push(check('day-courser', 'Entries', 'A later Open entry can require its own courser certificate', () => {
+            const singles = {breed: 'SA', className: 'Singles', firstTime: false, registrationCertDocumentId: 'reg'};
+            const open = updateEntryDay(singles, {className: 'Open', courserRequired: true});
+            assert(!open.firstTime && entryNeedsDocuments(open), 'Registration alone satisfied the courser requirement.');
+            const received = updateEntryDay(open, {}, {id: 'course', fileName: 'certificate.pdf'});
+            assert(!received.firstTime && !entryNeedsDocuments(received), 'Certificate did not clear the request.');
+            same(entryDocumentLinks(received).map(d => d.id), ['reg', 'course'], 'Certificate links changed.');
+            assert(singles.className === 'Singles' && !singles.courserRequired, 'Original date changed.');
+            return 'Separate courser certificate and first-time flags';
+        }));
         results.push(check('draw-balanced-ten', 'Draws', 'Ten hounds make balanced courses without a single', () => {
             same(courseSizesForEntryCount(10), [3, 3, 2, 2], 'Ten-hound course plan is unbalanced.');
             return '3, 3, 2, 2';

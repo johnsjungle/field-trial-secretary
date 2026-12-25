@@ -6875,7 +6875,194 @@ function entryGridClassOptions(trial, breed, current = '') {
     return uniqueNames(values);
 }
 
+function missingCourserCertificate(entry) {
+    return entry.courserRequired && !entryDocumentLinks(entry).some(doc => doc.documentType === 'coursing');
+}
+
+function updateEntryDay(entry, changes, certificate) {
+    const next = {...entry, ...changes, updatedAt: new Date().toISOString()};
+    if (changes.firstTime !== undefined) next.firstTimeManuallySet = true;
+    if (!certificate && changes.firstTime === undefined && changes.courserRequired === undefined) return next;
+    if (certificate) {
+        const record = {...certificate, documentType: 'coursing'};
+        next.coursingCertDocumentId = record.id;
+        next.coursingCertFileName = record.fileName;
+        next.documentRecords = uniqueDocumentRecords([...(entry.documentRecords || []), record]);
+        next.documentIds = uniqueNames([...(entry.documentIds || []), record.id]);
+        next.documentStorageStatus = 'stored';
+    }
+    if (changes.firstTime !== undefined && !changes.firstTime && !entry.explicitCertificate && !entry.needsLciRegistration) {
+        next.certRequired = false;
+    }
+    if (next.firstTime) next.certRequired = true;
+    const links = entryDocumentLinks(next);
+    const needed = missingCourserCertificate(next) ||
+        (next.firstTime && !links.some(d => d.documentType === 'registration')) ||
+        (next.needsLciRegistration && !next.lciRegistrationDocumentId) ||
+        (next.certRequired && !links.length);
+    next.needsDocumentUpload = Boolean(needed);
+    next.documentStatus = needed ? 'needed' : links.length ? 'received' : '';
+    if (!needed) {
+        next.missingDocumentOverride = false;
+        next.missingDocumentMessage = '';
+    }
+    return next;
+}
+
+function editEntryDays(row) {
+    if (entryGridDrafts.size || editingEntryId) {
+        showMessage(entryMessage, 'Finish the current entry edits before editing by day.', 'warning');
+        return;
+    }
+    const dialog = document.getElementById('entryDayEditor');
+    const body = document.getElementById('entryDayRows');
+    const note = document.getElementById('entryDayNote');
+    const save = document.getElementById('saveEntryDays');
+    const cancel = document.getElementById('cancelEntryDays');
+    document.getElementById('entryDayTitle').textContent = 'Edit by day — ' + (row.callName || row.registeredName);
+    body.replaceChildren();
+    const edits = [];
+    const anchor = trials.find(t => t.id === row.entryGridMemberships[0].trialId);
+    if (!anchor) return;
+    for (const trial of [...trials].sort(compareTrialsByDateThenName)) {
+        if (trial.archivedAt || trial.paperworkSubmittedAt || clean(trial.clubName) !== clean(anchor.clubName) ||
+            rulesForTrial(trial).association !== rulesForTrial(anchor).association ||
+            Boolean(trial.testTrial) !== Boolean(anchor.testTrial)) continue;
+        if (!entryGridTrialIds.has(trial.id) && Math.abs(trialSortDate(trial) - trialSortDate(anchor)) > 6 * 86400000) continue;
+        const entry = (trial.entries || []).find(e => e.id === row.id || isSameEntry(e, {id: row.houndId}, {number: row.registrationNumber}));
+        if (!entry) continue;
+        const tr = body.insertRow();
+        const date = trialDayLabel(trial.startsOn);
+        tr.insertCell().textContent = date + ' · ' + trial.trialName;
+        tr.insertCell().textContent = breedLabel(entry.breed);
+        const control = (tag, label, type) => {
+            const input = document.createElement(tag);
+            if (type) input.type = type;
+            input.setAttribute('aria-label', date + ' ' + label);
+            tr.insertCell().append(input);
+            return input;
+        };
+        const stake = control('select', 'stake');
+        for (const name of entryGridClassOptions(trial, entry.breed, entry.className)) {
+            if (name === entry.className || !asfaEntryEligibilityProblem(entry, name, trial.association)) {
+                stake.add(new Option(name, name, false, name === entry.className));
+            }
+        }
+        stake.disabled = preliminaryDrawContainsEntry(trial, entry.id) || entryHasDownstreamDraw(trial, entry.id);
+        const paid = control('input', 'paid', 'checkbox');
+        paid.checked = Boolean(entry.paid);
+        const first = control('input', 'first-time entry', 'checkbox');
+        first.checked = Boolean(entry.firstTime);
+        const required = control('input', 'courser certificate required', 'checkbox');
+        required.checked = Boolean(entry.courserRequired);
+        const file = control('input', 'attach courser certificate', 'file');
+        file.accept = '.pdf,.png,.jpg,.jpeg';
+        const status = document.createElement('div');
+        file.after(status);
+        const attached = entryDocumentLinks(entry).find(d => d.documentType === 'coursing');
+        const refresh = () => {
+            status.textContent = file.files.length ? 'Ready to attach' : attached ? 'Attached: ' + attached.fileName :
+                required.checked ? 'Needed' : isQuasiBreedClass(entry.className) && !isQuasiBreedClass(stake.value)
+                    ? 'Check whether a courser certificate is needed.' : '';
+        };
+        file.onchange = () => { if (file.files.length) required.checked = true; refresh(); };
+        stake.onchange = required.onchange = refresh;
+        refresh();
+        edits.push({trial, entry, stake, paid, first, required, file});
+    }
+    note.textContent = edits.some(e => e.stake.disabled) ? 'For a drawn stake, use Detailed Edit in that trial to correct the draw.' : '';
+    save.disabled = !edits.length;
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+    save.onclick = async () => {
+        const updates = new Map();
+        save.disabled = cancel.disabled = true;
+        try {
+            for (const {trial, entry, stake, paid, first, required, file} of edits) {
+                const changes = {};
+                if (stake.value !== entry.className) changes.className = stake.value;
+                if (paid.checked !== Boolean(entry.paid)) changes.paid = paid.checked;
+                if (first.checked !== Boolean(entry.firstTime)) changes.firstTime = first.checked;
+                if (required.checked !== Boolean(entry.courserRequired)) changes.courserRequired = required.checked;
+                if (!Object.keys(changes).length && !file.files.length) continue;
+                if (entry.needsLciRegistration && !first.checked) throw new Error('Review the LCI registration request in Detailed Edit first.');
+                if (file.files.length && !isLocalServerMode()) throw new Error('Open HALO in SQLite mode to attach files.');
+                const cert = file.files.length ? await uploadEntryDocumentFile(file.files[0], 'Coursing certification') : null;
+                const updated = updateEntryDay(entry, changes, cert);
+                const entries = trial.entries.map(e => e.id === entry.id ? updated : e);
+                let next = {...trial, entries, updatedAt: updated.updatedAt};
+                if (changes.className) {
+                    next.ownerSeparationReviewedAt = '';
+                    next = refreshRunPlanFromPremiumIfLoaded(next);
+                }
+                updates.set(trial, next);
+            }
+            if (!updates.size) { dialog.close(); return; }
+            if ([...updates.keys()].some(t => !trials.includes(t))) throw new Error('Trial data changed. Reopen Edit by day.');
+            trials = trials.map(t => updates.get(t) || t);
+            saveTrials();
+            dialog.close();
+            render();
+            showMessage(entryMessage, 'Updated ' + [...updates.keys()].map(t => trialDayLabel(t.startsOn)).join(', ') + '.', 'success');
+        } catch (error) {
+            note.textContent = error.message;
+        } finally {
+            save.disabled = cancel.disabled = false;
+        }
+    };
+    dialog.showModal();
+}
+
+function repeatedFirstTimeImports(allTrials, anchor) {
+    if (!anchor || anchor.archivedAt) return [];
+    const groups = new Map();
+    for (const trial of [...allTrials].sort(compareTrialsByDateThenName)) {
+        if (!trial.startsOn || rulesForTrial(trial).association !== rulesForTrial(anchor).association ||
+            clean(trial.clubName) !== clean(anchor.clubName) ||
+            normalizedTrialEventName(trial.trialName) !== normalizedTrialEventName(anchor.trialName)) continue;
+        for (const entry of trial.entries || []) {
+            if (!entry.firstTime || !entry.importedAt || !entry.houndId) continue;
+            const key = entry.houndId + '|' + entry.importedAt;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push({trial, entry});
+        }
+    }
+    return [...groups.values()].flatMap(([first, ...others]) => {
+        if (first.entry.documentStatus !== 'received' || !entryDocumentLinks(first.entry).length) return [];
+        const later = others.filter(({trial, entry}) => !trial.archivedAt && !trial.paperworkSubmittedAt &&
+            !trial.preliminaryDraw?.groups?.length && trial.startsOn > first.trial.startsOn &&
+            !entry.firstTimeManuallySet && !entry.needsLciRegistration && !entry.courserRequired && !entry.explicitCertificate && entry.documentStatus === 'needed');
+        return later.length ? [{first, later}] : [];
+    });
+}
+
+async function reviewRepeatedFirstTimeImports() {
+    const groups = repeatedFirstTimeImports(trials, getSelectedTrial());
+    if (!groups.length) return;
+    const summary = groups.map(({first, later}) =>
+        (first.entry.callName || first.entry.registeredName) + ' — keep ' + trialDayLabel(first.trial.startsOn) +
+        ', clear ' + later.map(item => trialDayLabel(item.trial.startsOn)).join(', ')).join('\n');
+    const confirmed = await showTrialConfirm({
+        title: 'Clear repeat first-time flags?',
+        message: summary + '\nThis also clears duplicate certificate and upload requests. Attached files stay in place.',
+        primaryText: 'Clear Repeats',
+        focusSecondary: true,
+    });
+    if (!confirmed) return;
+    const affected = new Set(groups.flatMap(group => group.later.map(item => item.entry)));
+    trials = trials.map(trial => {
+        if (!(trial.entries || []).some(entry => affected.has(entry))) return trial;
+        const entries = trial.entries.map(entry => affected.has(entry) ? laterImportedEntry(entry) : entry);
+        return {...trial, entries, updatedAt: new Date().toISOString()};
+    });
+    saveTrials();
+    render();
+    showMessage(entryMessage, 'Cleared ' + affected.size + ' repeat first-time flags. Original paperwork retained.', 'success');
+}
+
 function renderEntryGrid(rows, trial) {
+    const review = document.getElementById('reviewRepeatedFirstTimeButton');
+    if (review) review.hidden = !repeatedFirstTimeImports(trials, trial).length;
     renderEntryGridTrialFilter(trial);
     const searchInput = document.getElementById('entryGridSearch');
     if (searchInput) {
@@ -6986,7 +7173,13 @@ function renderEntryGrid(rows, trial) {
         const actions = document.createElement('td'); actions.className = 'row-actions';
         const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'text-button'; edit.textContent = 'Detailed Edit'; edit.addEventListener('click', () => editTrialEntry(row.id));
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'text-button danger'; remove.textContent = 'Remove'; remove.addEventListener('click', () => removeTrialEntry(row.id));
-        actions.append(edit, remove); tr.appendChild(actions); body.appendChild(tr);
+        const days = document.createElement('button');
+        days.type = 'button';
+        days.className = 'text-button';
+        days.textContent = 'Edit by day';
+        days.onclick = () => editEntryDays(row);
+        actions.classList.add('day-edit-actions');
+        actions.append(days, edit, remove); tr.appendChild(actions); body.appendChild(tr);
     });
 }
 
@@ -7005,7 +7198,8 @@ async function saveEntryGridChanges() {
             const shared = [...entryGridDrafts.values()].find((draft) => (draft.entryGridMemberships || []).some((membership) => membership.trialId === item.id && membership.entryId === entry.id));
             const draft = direct || shared;
             if (!draft) return entry;
-            return { ...entry, ...draft, entryGridMemberships: undefined, paid: draft.paid === undefined ? entry.paid : Boolean(draft.paid), updatedAt: new Date().toISOString() };
+            const edited = draft.firstTime === undefined ? entry : updateEntryDay(entry, {firstTime: draft.firstTime});
+            return { ...edited, ...draft, entryGridMemberships: undefined, paid: draft.paid === undefined ? entry.paid : Boolean(draft.paid), updatedAt: new Date().toISOString() };
         }), updatedAt: new Date().toISOString() };
         updated = syncPaperworkIdentityAfterEntryEdit(item, updated);
         return refreshRunPlanFromPremiumIfLoaded(updated);
@@ -18310,17 +18504,6 @@ function premiumDayNameForTrial(trial) {
     return new Date(`${trial.startsOn}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long' });
 }
 
-function premiumDayNamesForTrial(trial, count = 1) {
-    if (!trial?.startsOn) {
-        return Array.from({ length: count }, () => 'All');
-    }
-    const start = new Date(trial.startsOn + 'T00:00:00');
-    return Array.from({ length: count }, (_, index) => {
-        const date = new Date(start);
-        date.setDate(start.getDate() + index);
-        return date.toLocaleDateString('en-US', { weekday: 'long' });
-    });
-}
 function normalizePremiumDay(value) {
     const match = `${value || ''}`.match(/Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday/i);
     return match ? `${match[0][0].toUpperCase()}${match[0].slice(1).toLowerCase()}` : 'All';
@@ -18758,7 +18941,7 @@ function groupDarkLineIndexes(indexes) {
     return groups.map((group) => group.reduce((sum, value) => sum + value, 0) / group.length);
 }
 
-async function readPremiumJudgeGridHeaders(file, worker, trial, targetWidth, targetHeight) {
+async function readPremiumJudgeGrids(file, worker) {
     const bitmap = await createImageBitmap(file);
     const analysisScale = Math.min(1, 2200 / bitmap.width);
     const analysisCanvas = document.createElement('canvas');
@@ -18785,37 +18968,61 @@ async function readPremiumJudgeGridHeaders(file, worker, trial, targetWidth, tar
     if (horizontalLines.length < 4) {
         return [];
     }
-    const gaps = horizontalLines.slice(1).map((line, index) => line - horizontalLines[index]).filter((gap) => gap > 4);
-    const sortedGaps = gaps.slice().sort((a, b) => a - b);
-    const medianGap = sortedGaps[Math.floor(sortedGaps.length / 2)] || 12;
-    const startIndexes = horizontalLines
-        .map((line, index) => ({ line, index, gap: horizontalLines[index + 1] - line }))
-        .filter((item) => item.index < horizontalLines.length - 3 && item.gap > medianGap * 1.55)
-        .map((item) => item.index);
-    if (!startIndexes.length) {
-        return [];
+    // Only the ruled intervals belong to tables. A gap containing a date has no vertical borders.
+    const tables = [];
+    for (let i = 0; i + 1 < horizontalLines.length; i++) {
+        const top = horizontalLines[i], bottom = horizontalLines[i + 1];
+        if (bottom - top < 6) continue;
+        const borders = [];
+        for (let x = 0; x < analysisCanvas.width; x++) {
+            let ink = 0;
+            for (let y = Math.ceil(top + 2); y < bottom - 1; y++) if (isDark(x, y)) ink++;
+            if (ink > (bottom - top - 3) * 0.8) borders.push(x);
+        }
+        const lines = groupDarkLineIndexes(borders);
+        if (lines.length < 5) continue;
+        const last = tables.at(-1);
+        if (last?.end === i) last.end++;
+        else tables.push({ start: i, end: i + 1 });
     }
+    const grids = tables.filter(t => t.end - t.start >= 2);
+    if (!grids.length) return [];
 
     const ocrScale = Math.max(1, Math.min(4, 3600 / analysisCanvas.width));
-    const ocrCanvas = document.createElement('canvas');
-    ocrCanvas.width = Math.round(analysisCanvas.width * ocrScale);
-    ocrCanvas.height = Math.round(analysisCanvas.height * ocrScale);
-    const ocrContext = ocrCanvas.getContext('2d');
-    ocrContext.imageSmoothingEnabled = false;
-    ocrContext.drawImage(analysisCanvas, 0, 0, ocrCanvas.width, ocrCanvas.height);
-    await worker.setParameters({
-        tessedit_pageseg_mode: '10',
-        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',
-    });
-    const inferredDays = premiumDayNamesForTrial(trial, startIndexes.length);
+    async function readCell(left, top, right, bottom, mode = '7') {
+        if (right <= left || bottom <= top) return '';
+        const canvas = document.createElement('canvas');
+        const width = Math.round((right - left) * ocrScale);
+        const height = Math.round((bottom - top) * ocrScale);
+        canvas.width = width + 24;
+        canvas.height = height + 24;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(analysisCanvas, left, top, right - left, bottom - top, 12, 12, width, height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 0; i < img.data.length; i += 4) {
+            const gray = (img.data[i] - 70) * 2;
+            img.data[i] = img.data[i + 1] = img.data[i + 2] = gray;
+        }
+        ctx.putImageData(img, 0, 0);
+        const result = await worker.recognize(canvas, { tessedit_pageseg_mode: mode }, { text: true });
+        return result.data.text.trim();
+    }
     const headers = [];
-
-    for (let tableIndex = 0; tableIndex < startIndexes.length; tableIndex += 1) {
-        const startIndex = startIndexes[tableIndex];
-        const nextStartIndex = startIndexes[tableIndex + 1] ?? horizontalLines.length;
+    const intro = await readCell(0, 0, analysisCanvas.width, horizontalLines[grids[0].start] - 2, '6');
+    const roster = intro.split(/[\n–—-]/).map(s => s.trim()).filter(s => /^[\p{L}.' ]+$/u.test(s) && s.includes(' '));
+    // Some premiums wrap short codes onto two lines. Confirm the standard ASFA
+    // column sequence against the legible headings before filling in missing ones.
+    const standard = 'AH AZ BA BZ CE GH IB IW IG PIO PH RR SA DH SL SW WH SINGLES PROV LCI'.split(' ');
+    for (const {start: startIndex, end} of grids) {
+        const nextStartIndex = end + 1;
         const yStart = horizontalLines[startIndex];
         const yHeaderBottom = horizontalLines[startIndex + 1];
-        const yEnd = horizontalLines[nextStartIndex - 1];
+        const yEnd = horizontalLines[end];
+        const heading = await readCell(0, Math.max(horizontalLines[startIndex - 1] + 2 || 0,
+            yStart - (yHeaderBottom - yStart)), analysisCanvas.width, yStart - 2);
+        const day = normalizePremiumDay(heading);
         const verticalIndexes = [];
         for (let x = 0; x < analysisCanvas.width; x += 1) {
             let dark = 0;
@@ -18830,31 +19037,27 @@ async function readPremiumJudgeGridHeaders(file, worker, trial, targetWidth, tar
         }
         const verticalLines = groupDarkLineIndexes(verticalIndexes);
         if (verticalLines.length < 5) {
-            continue;
+            throw new Error('Could not separate the breed columns. Try a straight, clearer picture.');
         }
         const tokens = [];
-        const cells = [];
         for (let column = 1; column < verticalLines.length - 1; column += 1) {
             const left = verticalLines[column];
             const right = verticalLines[column + 1];
-            if (right - left < 8) {
-                continue;
-            }
-            const rectangle = {
-                left: Math.round((left + 2) * ocrScale),
-                top: Math.round((yStart + 1.5) * ocrScale),
-                width: Math.max(1, Math.round((right - left - 4) * ocrScale)),
-                height: Math.max(1, Math.round((yHeaderBottom - yStart - 4) * ocrScale)),
-            };
-            const result = await worker.recognize(ocrCanvas, { rectangle }, { text: true });
-            tokens.push(String(result.data.text || '').replace(/\s+/g, '').trim());
-            cells.push({ x: (left + right) / 2 });
+            if (right - left < 8) throw new Error('Grid columns are too narrow. Try a larger picture.');
+            const text = await readCell(left + 2, yStart + 2, right - 2, yHeaderBottom - 2, '7');
+            tokens.push(text.replace(/\s+/g, ''));
         }
-        const resolved = resolvePremiumOcrHeaderCodes(tokens);
+        const recognized = tokens.map(t => ({ R: 'RR', CC: 'CE', O: 'PIO' }[clean(t)] || premiumCodeFromImportToken(t)));
+        const standardLayout = recognized.length === standard.length &&
+            recognized.filter((code, i) => code === standard[i]).length >= 13 &&
+            recognized.every((code, i) => !code || code === standard[i] ||
+                (code === 'WH' && ['SW','IW'].includes(standard[i])));
+        const resolved = standardLayout ? standard : resolvePremiumOcrHeaderCodes(tokens);
+        if (resolved.includes('')) throw new Error('Some breed headers were unreadable. Try a sharper grid or paste a table.');
         const dataLines = horizontalLines.slice(startIndex + 1, nextStartIndex);
         const rowMarks = dataLines.slice(0, -1).map((rowTop, rowIndex) => {
             const rowBottom = dataLines[rowIndex + 1];
-            const words = cells.map((cell, cellIndex) => {
+            const codes = resolved.filter((code, cellIndex) => {
                 const left = verticalLines[cellIndex + 1];
                 const right = verticalLines[cellIndex + 2];
                 let dark = 0;
@@ -18870,38 +19073,20 @@ async function readPremiumJudgeGridHeaders(file, worker, trial, targetWidth, tar
                     }
                 }
                 const area = Math.max(1, (maxX - minX + 1) * (maxY - minY + 1));
-                if (dark <= Math.max(5, area * 0.018) || !resolved[cellIndex]) {
-                    return null;
-                }
-                const x = cell.x * (targetWidth / analysisCanvas.width);
-                const y = ((rowTop + rowBottom) / 2) * (targetHeight / analysisCanvas.height);
-                return { text: 'S', left: x - 2, top: y - 4, width: 4, height: 8 };
-            }).filter(Boolean);
-            return {
-                center: ((rowTop + rowBottom) / 2) * (targetHeight / analysisCanvas.height),
-                words,
-            };
-        }).filter((row) => row.words.length);
-        const codes = cells
-            .map((cell, index) => ({
-                code: resolved[index],
-                x: cell.x * (targetWidth / analysisCanvas.width),
-            }))
-            .filter((item) => item.code);
-        if (codes.length >= Math.min(4, cells.length)) {
-            headers.push({
-                y: yHeaderBottom * (targetHeight / analysisCanvas.height),
-                day: inferredDays[tableIndex] || inferredDays[0] || 'All',
-                codes,
-                inferredDay: true,
-                rowMarks,
+                return dark > Math.max(5, area * 0.018);
             });
+            return { rowTop, rowBottom, codes };
+        }).filter(row => row.codes.length);
+        for (const row of rowMarks) {
+            const rawName = await readCell(verticalLines[0] + 2, row.rowTop + 2,
+                verticalLines[1] - 2, row.rowBottom - 2);
+            // Small type can make 'rn' look like 'm'. Only use a unique printed roster match.
+            const matches = roster.filter(name => clean(name).replaceAll('RN', 'M') === clean(rawName).replaceAll('RN', 'M'));
+            row.name = matches.length === 1 ? matches[0] : rawName;
         }
+        if (!rowMarks.length) throw new Error('No marks found on ' + day + '. Try a clearer grid.');
+        headers.push({ day, heading, standardLayout, rowMarks });
     }
-    await worker.setParameters({
-        tessedit_pageseg_mode: '6',
-        tessedit_char_whitelist: '',
-    });
     return headers;
 }
 
@@ -18914,13 +19099,42 @@ function closestPremiumOcrJudgeName(name, judges) {
         ? match.candidate
         : name;
 }
-function parsePremiumJudgeAssignmentsFromOcr(tsv, fallbackText, trial, detectedHeaders = []) {
+function parsePremiumJudgeGrids(detectedHeaders) {
+    const assignmentsByDay = {};
+    const judges = [];
+    const warnings = ['Compare the names, days and marks with the picture. Check provisional judges manually.'];
+    if (detectedHeaders.some(h => h.standardLayout)) warnings.push('Used the standard ASFA column order to complete short headings. Verify the breed columns.');
+    for (const header of detectedHeaders) {
+        const day = header.day;
+        if (assignmentsByDay[day]) throw new Error('Repeated or unreadable weekdays. Crop to one week with clear day labels.');
+        if (day === 'All' && detectedHeaders.length > 1) throw new Error('A weekday was unreadable. Include the printed day above each grid.');
+        const groups = assignmentsByDay[day] = {};
+        for (const row of header.rowMarks) {
+            const judge = row.name.trim();
+            if (!judge) throw new Error('Unreadable judge name on ' + day + '. Try a clearer picture.');
+            judges.push(judge);
+            for (const code of row.codes) {
+                const list = groups[code] ||= [];
+                list.push({judge, mark: 'S'});
+                if (list.length > 1) list.forEach(a => a.mark = 'X');
+            }
+        }
+    }
+    const dates = {};
+    for (const {day, heading} of detectedHeaders) {
+        const match = heading.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})\b/i);
+        if (match) dates[day] = (match[1] + ' ' + Number(match[2])).toLowerCase();
+    }
+    return {judges: uniqueNames(judges), assignmentsByDay, warnings, dates};
+}
+
+function parsePremiumJudgeAssignmentsFromOcr(tsv, fallbackText, trial) {
     const words = parseTesseractTsv(tsv);
     const lines = groupOcrWordsByY(words);
     const assignmentsByDay = {};
     const judges = [];
     const warnings = [];
-    const headers = detectedHeaders.map((header) => ({ ...header, lineIndex: -1 }));
+    const headers = [];
 
     lines.forEach((line, index) => {
         const judgeWord = line.words.find((word) => clean(word.text).replace(/[^A-Z]/g, '') === 'JUDGE');
@@ -19032,9 +19246,6 @@ function parsePremiumJudgeAssignmentsFromOcr(tsv, fallbackText, trial, detectedH
         return { judges: textParsed.judges || [], assignmentsByDay: {}, warnings };
     }
 
-    if (detectedHeaders.some((header) => header.inferredDay)) {
-        warnings.push('The picture did not show day labels, so its grids were assigned in trial-date order. Confirm each day in the preview.');
-    }
     warnings.push('Image assignments were read by OCR. Confirm every name and checked cell before saving.');
     return { judges: uniqueNames(judges), assignmentsByDay, warnings };
 }
@@ -19144,11 +19355,14 @@ async function readPremiumJudgeImport() {
     const trial = readForm();
     const textarea = document.getElementById('premiumJudgeAssignmentsText');
     const text = textarea?.value || '';
+    const imageFile = premiumJudgeGridImageFile;
     if (!premiumJudgeGridImageFile && !text.trim()) {
         showMessage(runPlanMessage, 'Choose a judge-grid picture or paste a table first.', 'warning');
         return;
     }
 
+    stagedPremiumJudgeMatrix = null;
+    renderPremiumJudgeMatrixReview(trial);
     const readButton = document.getElementById('readPremiumJudgesButton');
     if (readButton) {
         readButton.disabled = true;
@@ -19160,25 +19374,25 @@ async function readPremiumJudgeImport() {
         if (premiumJudgeGridImageFile) {
             sourceType = 'image';
             showMessage(runPlanMessage, 'Preparing the judge-grid image for offline reading...', 'warning');
-            const canvas = await preparePremiumJudgeImageForOcr(premiumJudgeGridImageFile);
             const worker = await premiumOcrWorker();
             showMessage(runPlanMessage, 'Reading judge-grid headings and assignments...', 'warning');
-            const detectedHeaders = await readPremiumJudgeGridHeaders(
-                premiumJudgeGridImageFile,
-                worker,
-                trial,
-                canvas.width,
-                canvas.height
-            );
-            const result = await worker.recognize(canvas, {}, { text: true, tsv: true });
-            if (textarea) {
-                textarea.value = result.data.text || '';
+            const grids = await readPremiumJudgeGrids(imageFile, worker);
+            if (grids.length) {
+                parsed = parsePremiumJudgeGrids(grids);
+                if (textarea && imageFile === premiumJudgeGridImageFile) textarea.value = '';
+            } else {
+                const canvas = await preparePremiumJudgeImageForOcr(imageFile);
+                await worker.setParameters({ tessedit_pageseg_mode: '6' });
+                const result = await worker.recognize(canvas, {}, { text: true, tsv: true });
+                if (textarea && imageFile === premiumJudgeGridImageFile) textarea.value = result.data.text || '';
+                parsed = parsePremiumJudgeAssignmentsFromOcr(result.data.tsv, result.data.text, trial);
             }
-            parsed = parsePremiumJudgeAssignmentsFromOcr(result.data.tsv, result.data.text, trial, detectedHeaders);
         } else {
             parsed = parsePremiumJudgeAssignments(text);
         }
+        if ((selectedTrialId && trial.id !== selectedTrialId) || (sourceType === 'image' && imageFile !== premiumJudgeGridImageFile)) return;
         stagedPremiumJudgeMatrix = premiumReviewFromParsed(parsed, trial, sourceType);
+        stagedPremiumJudgeMatrix.dates = parsed.dates || {};
         renderPremiumJudgeMatrixReview(trial);
         const validation = premiumMatrixValidation(stagedPremiumJudgeMatrix);
         const note = validation.errors.length
@@ -19240,6 +19454,131 @@ function refreshRunPlanFromPremiumIfLoaded(trial) {
     };
 }
 
+function matchesPremiumDate(trial, dates) {
+    const printed = dates?.[premiumDayNameForTrial(trial)];
+    if (!printed) return true;
+    const calendar = new Date(trial.startsOn + 'T00:00:00');
+    return printed === calendar.toLocaleDateString('en-US', {month: 'long', day: 'numeric'}).toLowerCase();
+}
+
+function premiumTrialTargets(anchor, candidates, parsed, dates = {}) {
+    if (!anchor?.startsOn) return [];
+    const event = normalizedTrialEventName(anchor.trialName);
+    const club = clean(anchor.clubName);
+    const start = Date.parse(anchor.startsOn);
+    return candidates.filter(trial => {
+        if (!trial.startsOn || trial.archivedAt || trial.paperworkSubmittedAt ||
+            trial.preliminaryDraw?.groups?.length || trial.scorebook?.prelimComplete || trial.scorebook?.prelimsLocked) return false;
+        if (rulesForTrial(trial).association !== rulesForTrial(anchor).association ||
+            clean(trial.clubName) !== club || Boolean(trial.testTrial) !== Boolean(anchor.testTrial)) return false;
+        const day = premiumDayNameForTrial(trial);
+        return Math.abs(Date.parse(trial.startsOn) - start) <= 6 * 86400000 &&
+            matchesPremiumDate(trial, dates) && Object.keys(parsed.assignmentsByDay[day] || {}).length;
+    }).sort(compareTrialsByDateThenName).map(trial => ({
+        trial, day: premiumDayNameForTrial(trial),
+        sameEvent: trial.id === anchor.id || Boolean(event && event === normalizedTrialEventName(trial.trialName)),
+    }));
+}
+
+function renderPremiumTrialTargets(validation) {
+    const panel = document.getElementById('premiumTrialTargets');
+    if (!panel) return;
+    panel.replaceChildren();
+    const matrix = stagedPremiumJudgeMatrix;
+    if (!matrix || Object.keys(validation.parsed.assignmentsByDay).length < 2) return;
+    const anchor = getSelectedTrial();
+    if (!anchor || matrix.anchorId !== anchor.id) return;
+    const targets = premiumTrialTargets(anchor, trials, validation.parsed, matrix.dates);
+    const heading = document.createElement('strong');
+    heading.textContent = 'Apply by trial date';
+    const note = document.createElement('p');
+    note.className = 'field-note';
+    note.textContent = 'Choose nearby setup trials for this club. Each gets only its own weekday. Trials with draws, submitted paperwork or archives are excluded.';
+    panel.append(heading, note);
+    const selected = matrix.selectedTargets ||= new Set(targets.filter(t => t.sameEvent &&
+        targets.filter(other => other.sameEvent && other.day === t.day).length === 1).map(t => t.trial.id));
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'applyPremiumTrialTargets';
+    const refresh = () => {
+        const count = targets.filter(t => selected.has(t.trial.id)).length;
+        button.textContent = 'Save & Apply to ' + count + (count === 1 ? ' Trial' : ' Trials');
+        button.disabled = !count || Boolean(validation.errors.length);
+    };
+    for (const {trial} of targets) {
+        const label = document.createElement('label');
+        label.className = 'switch';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = selected.has(trial.id);
+        box.addEventListener('change', () => {
+            if (box.checked) selected.add(trial.id);
+            else selected.delete(trial.id);
+            refresh();
+        });
+        const span = document.createElement('span');
+        const date = new Date(trial.startsOn + 'T00:00:00').toLocaleDateString('en-US', {dateStyle: 'full'});
+        span.textContent = date + ' — ' + trial.trialName +
+            (trial.premiumJudgeAssignments ? ' (replaces saved matrix)' : '');
+        label.append(box, span);
+        panel.append(label);
+    }
+    const missing = Object.keys(validation.parsed.assignmentsByDay).filter(day => !targets.some(t => t.day === day));
+    if (missing.length) {
+        const warning = document.createElement('p');
+        warning.className = 'premium-matrix-warning';
+        warning.textContent = 'No matching setup trial for ' + missing.join(', ') + '.';
+        panel.append(warning);
+    }
+    refresh();
+    button.addEventListener('click', applyPremiumTrialTargets);
+    panel.append(button);
+}
+
+function preparePremiumTrial(trial, day, assignments, sourceType) {
+    const names = uniqueNames(Object.values(assignments).flat().map(a => a.judge));
+    const updated = {...trial, updatedAt: new Date().toISOString(), premiumJudgeAssignments: {
+        importedAt: new Date().toISOString(), sourceType, sourceText: '', judges: names,
+        assignmentsByDay: {[day]: assignments},
+    }};
+    updated.runPlan = buildRunPlanRowsForTrial(updated);
+    updated.runPlanEntriesFingerprint = entrySetupFingerprint(updated.entries || []);
+    return updated;
+}
+
+async function applyPremiumTrialTargets() {
+    const matrix = stagedPremiumJudgeMatrix;
+    const anchor = getSelectedTrial();
+    if (!matrix || matrix.anchorId !== anchor?.id) return;
+    const {parsed, errors} = premiumMatrixValidation(matrix);
+    const selected = () => premiumTrialTargets(anchor, trials, parsed, matrix.dates)
+        .filter(t => matrix.selectedTargets.has(t.trial.id));
+    const targets = selected();
+    if (errors.length || !targets.length) return;
+    const confirmed = await showTrialConfirm({
+        title: 'Apply judge assignments by date?',
+        message: 'Replace saved matrices and matching running-order judges for ' +
+            targets.map(t => t.trial.trialName + ' (' + t.trial.startsOn + ')').join(', ') + '?',
+        primaryText: 'Apply Assignments',
+    });
+    if (!confirmed) return;
+    const current = selected();
+    if (anchor !== getSelectedTrial() || matrix !== stagedPremiumJudgeMatrix ||
+        current.length !== targets.length || targets.some((t,i) => t.trial !== current[i].trial || t.day !== current[i].day)) {
+        showMessage(runPlanMessage, 'The trial list changed. Review the dates again.', 'warning');
+        return;
+    }
+    const updates = new Map(targets.map(({trial, day}) => [trial.id,
+        preparePremiumTrial(trial, day, parsed.assignmentsByDay[day], matrix.sourceType)]));
+    for (const trial of updates.values()) {
+        trial.premiumJudgeAssignments.judges.forEach(name => ensureJudgeInDatabaseAndTrial(name, trial));
+    }
+    trials = trials.map(trial => updates.get(trial.id) || trial);
+    saveTrials();
+    render();
+    showMessage(runPlanMessage, 'Saved judge assignments for ' + targets.map(t => t.day + ' ' + t.trial.startsOn).join(', ') + '.', 'success');
+}
+
 function importPremiumJudgeAssignments() {
     if (!stagedPremiumJudgeMatrix) {
         showMessage(runPlanMessage, 'Read and review a pasted table or judge-grid picture before saving.', 'warning');
@@ -19253,6 +19592,15 @@ function importPremiumJudgeAssignments() {
     }
 
     const trial = readForm();
+    const dayAssignments = validation.parsed.assignmentsByDay;
+    if (!matchesPremiumDate(trial, stagedPremiumJudgeMatrix.dates)) {
+        showMessage(runPlanMessage, 'The printed date does not match this trial. Check the selected trial and picture.', 'warning');
+        return;
+    }
+    if (!dayAssignments.All && trial.startsOn && !dayAssignments[premiumDayNameForTrial(trial)]) {
+        showMessage(runPlanMessage, 'The schedule has no matching weekday for the current trial.', 'warning');
+        return;
+    }
     trial.premiumJudgeAssignments = {
         importedAt: new Date().toISOString(),
         sourceType: stagedPremiumJudgeMatrix.sourceType || 'table',
@@ -19404,6 +19752,7 @@ function addPremiumJudgeReviewRow() {
 function updatePremiumMatrixSaveState() {
     const saveButton = document.getElementById('importPremiumJudgesButton');
     const validation = premiumMatrixValidation(stagedPremiumJudgeMatrix);
+    renderPremiumTrialTargets(validation);
     if (saveButton) {
         saveButton.disabled = !stagedPremiumJudgeMatrix || validation.errors.length > 0;
     }
@@ -19543,6 +19892,10 @@ function renderPremiumJudgeMatrixReview(trial) {
     table.appendChild(body);
     wrap.appendChild(table);
     container.appendChild(wrap);
+    stagedPremiumJudgeMatrix.anchorId ??= trial?.id;
+    const targets = document.createElement('div');
+    targets.id = 'premiumTrialTargets';
+    container.appendChild(targets);
     updatePremiumMatrixSaveState();
 }
 
@@ -19550,6 +19903,9 @@ function renderRunPlan(trial) {
     const body = document.getElementById('runPlanTable');
     if (!body) return;
 
+    if (stagedPremiumJudgeMatrix?.anchorId && stagedPremiumJudgeMatrix.anchorId !== trial?.id) {
+        stagedPremiumJudgeMatrix = null;
+    }
     renderPremiumJudgeAssignmentStatus(trial);
     renderPremiumJudgeMatrixReview(trial);
     body.innerHTML = '';
@@ -22867,7 +23223,7 @@ async function addTrialEntry() {
     if (!documentResult.ok) {
         const proceed = await showTrialConfirm({
             title: 'Paperwork Needed',
-            eyebrow: 'First-Time Entry',
+            eyebrow: 'Entry documents',
             message: `${documentResult.message} Save this entry anyway and mark the paperwork as needed?`,
             primaryText: 'Save With Paperwork Needed',
         });
@@ -22936,6 +23292,7 @@ async function addTrialEntry() {
                         const mergedEntry = {
                             ...row,
                             ...entry,
+                            firstTimeManuallySet: row.firstTimeManuallySet || Boolean(row.firstTime) !== entry.firstTime,
                             rollCallStatus: row.rollCallStatus || entry.rollCallStatus || '',
                             rollCallNotes: row.rollCallNotes || entry.rollCallNotes || '',
                             ownerSeparationRequested: entry.ownerSeparationRequested,
@@ -23163,6 +23520,7 @@ function buildTrialEntry(hound, selectedRegistration, className, id = crypto.ran
         firstTime,
         certRequired,
         needsLciRegistration,
+        courserRequired: document.getElementById('entryCourserRequired').checked,
         firstTimeDocuments: documentRecords.map((document) => document.fileName).filter(Boolean),
         documentRecords,
         documentIds: documentRecords.map((document) => document.id).filter(Boolean),
@@ -23172,9 +23530,9 @@ function buildTrialEntry(hound, selectedRegistration, className, id = crypto.ran
         coursingCertFileName: coursingCert ? coursingCert.fileName : '',
         lciRegistrationDocumentId: lciRegistrationDocument ? lciRegistrationDocument.id : '',
         lciRegistrationFileName: lciRegistrationDocument ? lciRegistrationDocument.fileName : '',
-        documentStatus: certRequired ? (documentRecords.length ? 'received' : 'needed') : '',
+        documentStatus: missingDocumentOverride ? 'needed' : documentRecords.length ? 'received' : certRequired ? 'needed' : '',
         documentStorageStatus: documentRecords.length ? 'stored' : '',
-        needsDocumentUpload: certRequired && documentRecords.length === 0,
+        needsDocumentUpload: missingDocumentOverride || (certRequired && documentRecords.length === 0),
         documentSetEdited: Boolean(documentResult && documentResult.explicitDocumentSet),
         missingDocumentOverride,
         missingDocumentOverrideAt: missingDocumentOverride ? new Date().toISOString() : '',
@@ -23202,7 +23560,7 @@ async function collectManualEntryDocuments(className) {
     const coursingFile = document.getElementById('entryCoursingCertFile')?.files?.[0] || null;
     const lciRegistrationFile = document.getElementById('entryLciRegistrationFile')?.files?.[0] || null;
     const selectedBreed = document.getElementById('entryBreed')?.value || '';
-    const needsCoursingCert = firstTime && !isQuasiBreedClass(className) && !isLciEntryData(selectedBreed, className);
+    const needsCoursingCert = document.getElementById('entryCourserRequired').checked || firstTime && !isQuasiBreedClass(className) && !isLciEntryData(selectedBreed, className);
     const trial = getSelectedTrial();
     const existingEntry = editingEntryId && trial
         ? (trial.entries || []).find((entry) => entry.id === editingEntryId)
@@ -23239,7 +23597,7 @@ async function collectManualEntryDocuments(className) {
         return { ...pendingResult, ok: false, message: 'Attach the registration certificate for this first-time entry.' };
     }
     if (needsCoursingCert && !coursingFile && !retainedCoursingCert) {
-        return { ...pendingResult, ok: false, message: 'Attach the coursing certification for this first-time regular breed entry.' };
+        return { ...pendingResult, ok: false, message: 'Attach the courser certificate for this trial date.' };
     }
     if (needsLciRegistration && !lciRegistrationFile && !retainedLciRegistration) {
         return { ...pendingResult, ok: false, message: 'Attach the ASFA LCI registration paperwork for this entry.' };
@@ -23358,6 +23716,7 @@ function buildImportedTrialEntry(hound, imported, id = crypto.randomUUID()) {
         signatureName: imported.owner || hound.owner || '',
         rollCallStatus: '',
         rollCallNotes: '',
+        explicitCertificate: Boolean(imported.explicitCertificate),
         importedFrom: imported.importSource || 'Entry import',
         importedAt: new Date().toISOString(),
         importReviewStatus: 'reviewed',
@@ -24219,6 +24578,7 @@ function normalizeMappedImportRow(row) {
         dam: pick('dam'),
         entryNumber: pick('entryNumber'),
         firstTime,
+        explicitCertificate: parseYesNo(pick('certRequired')),
         certRequired: parseYesNo(pick('certRequired')) || firstTime || needsLciRegistration,
         needsLciRegistration,
         ownerSeparationRequested: parseYesNo(pick('ownerSeparationRequested')),
@@ -24721,6 +25081,7 @@ function normalizeJotformPairs(pairs, raw) {
         dam: cleanImportedEntryField(value(/^dam$/i)),
         entryNumber: value(/entry\s*(number|#)/i),
         firstTime: firstTime || needsLciRegistration,
+        explicitCertificate: certRequired,
         certRequired: certRequired || firstTime || needsLciRegistration,
         needsLciRegistration,
         ownerSeparationRequested: parseYesNo(value(/separate\s*my\s*(?:entries|hounds)/i, /separate\s*hounds/i)),
@@ -25016,6 +25377,7 @@ function entryDocumentLinks(entry) {
 }
 
 function entryDocumentLabel(entry) {
+    if (missingCourserCertificate(entry)) return 'Courser certificate needed';
     const links = entryDocumentLinks(entry);
     if (links.length > 0) {
         return `${links.length} attached`;
@@ -25030,6 +25392,7 @@ function entryNeedsDocuments(entry) {
     if (!entry) {
         return false;
     }
+    if (missingCourserCertificate(entry)) return true;
     const required = Boolean(entry.firstTime || entry.certRequired || entry.needsLciRegistration || entry.needsDocumentUpload || entry.documentStatus === 'needed');
     if (!required) {
         return false;
@@ -25435,6 +25798,33 @@ function importStakeProblem(item, trial) {
     return allowed ? '' : `${item.className || 'Missing stake'} is not a stake in ${trial.trialName || 'this trial'} (${profile.association}).`;
 }
 
+// Keep document references, but don't request the same first-time paperwork on later dates.
+function laterImportedEntry(entry) {
+    if (!entry.firstTime) return entry;
+    const later = { ...entry, firstTime: false, needsLciRegistration: false };
+    if (!entry.explicitCertificate) {
+        later.certRequired = false;
+        later.needsDocumentUpload = false;
+        if (later.documentStatus === 'needed') later.documentStatus = '';
+    }
+    return later;
+}
+
+function firstImportTrialIds(imports, destinations, fallbackId) {
+    const first = new Map();
+    // Process in calendar order even when the active trial or the file is in reverse order.
+    for (const trial of [...destinations].sort(compareTrialsByDateThenName)) {
+        const association = rulesForTrial(trial).association;
+        for (const {entry} of imports) {
+            if (!entry.firstTime || !importEntryTargetsTrial(entry, trial, fallbackId)) continue;
+            if (association === 'AKC' && ['JC', 'QC'].includes(clean(entry.className))) continue;
+            const key = association + '|' + entry.houndId;
+            if (!first.has(key)) first.set(key, trial.id);
+        }
+    }
+    return first;
+}
+
 async function importStagedJotformEntries() {
     const importButton = document.getElementById('importJotformEntriesButton');
     const originalButtonText = importButton?.textContent || 'Import Previewed Entries';
@@ -25511,14 +25901,12 @@ async function importStagedJotformEntries() {
                 item.match = hound;
             }
             const entry = buildImportedTrialEntry(hound, item);
-            if (entry.needsDocumentUpload) {
-                needsDocs += 1;
-            }
             importedEntries.push({ hound, entry, imported: item });
         }
         createdHounds = masterHounds.length - houndCountBefore;
 
         const targetNames = new Set();
+        const firstTrials = firstImportTrialIds(importedEntries, trials, target.id);
         trials = trials.map((trial) => {
             const entriesForTrial = importedEntries.filter(({ entry }) => importEntryTargetsTrial(entry, trial, target.id));
             if (entriesForTrial.length === 0) {
@@ -25557,10 +25945,10 @@ async function importStagedJotformEntries() {
                     skipped += 1;
                     return;
                 }
-                entries.unshift({
-                    ...entry,
-                    id: crypto.randomUUID(),
-                });
+                const firstId = firstTrials.get(rulesForTrial(trial).association + '|' + entry.houndId);
+                const copy = firstId && trial.id !== firstId ? laterImportedEntry(entry) : entry;
+                if (copy.needsDocumentUpload) needsDocs += 1;
+                entries.unshift({ ...copy, id: crypto.randomUUID() });
                 addedEntries += 1;
                 targetNames.add(trial.trialName || 'Untitled trial');
             });
@@ -25690,6 +26078,7 @@ function clearEntryForm() {
     document.getElementById('entrySex').value = '';
     document.getElementById('entryFirstTime').checked = false;
     document.getElementById('entryCertRequired').checked = false;
+    document.getElementById('entryCourserRequired').checked = false;
     document.getElementById('entryNeedsLciRegistration').checked = false;
     document.getElementById('entryAdditionalKennel').checked = false;
     document.getElementById('entryAdditionalBreeder').checked = false;
@@ -25776,6 +26165,7 @@ function editTrialEntry(entryId) {
     document.getElementById('entryNumber').value = entry.entryNumber || '';
     document.getElementById('entryFirstTime').checked = Boolean(entry.firstTime);
     document.getElementById('entryCertRequired').checked = Boolean(entry.certRequired);
+    document.getElementById('entryCourserRequired').checked = Boolean(entry.courserRequired);
     document.getElementById('entryNeedsLciRegistration').checked = Boolean(entry.needsLciRegistration);
     document.getElementById('entryAdditionalKennel').checked = Boolean(entry.additionalKennel);
     document.getElementById('entryAdditionalBreeder').checked = Boolean(entry.additionalBreeder);
@@ -27425,6 +27815,7 @@ document.getElementById('entryOwnerSeparationGroup').addEventListener('input', (
     event.target.value = event.target.value.toUpperCase();
 });
 document.getElementById('houndDatabaseSearch').addEventListener('input', render);
+document.getElementById('reviewRepeatedFirstTimeButton')?.addEventListener('click', reviewRepeatedFirstTimeImports);
 document.getElementById('saveEntryGridButton')?.addEventListener('click', saveEntryGridChanges);
 document.getElementById('printEntryGridQuickCountButton')?.addEventListener('click', printEntryGridQuickCount);
 document.getElementById('addEntryButton').addEventListener('click', async (event) => {
