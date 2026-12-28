@@ -148,7 +148,7 @@ def stage_mac(dmg, work, version):
     subprocess.run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', str(mount), str(dmg)], check=True, capture_output=True, timeout=120)
     try:
         source = mount / 'Field Trial Secretary.app'
-        subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', f'anchor apple generic and certificate leaf[subject.OU] = "{TEAM_ID}"', str(source)], check=True, capture_output=True, timeout=120)
+        subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', f'=anchor apple generic and certificate leaf[subject.OU] = "{TEAM_ID}"', str(source)], check=True, capture_output=True, timeout=120)
         subprocess.run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(source)], check=True, capture_output=True, timeout=120)
         metadata = source / 'Contents' / 'Resources' / 'app' / 'version.json'
         if not metadata.exists():
