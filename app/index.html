@@ -6,7 +6,7 @@
     <title>HALO</title>
     <link rel="icon" href="assets/halo-icon.png" type="image/png">
     <link rel="shortcut icon" href="assets/halo-icon.ico">
-    <link rel="stylesheet" href="styles.css?v=refunds-2">
+    <link rel="stylesheet" href="styles.css?v=text-qr-1">
 </head>
 <body>
     <div class="startup-splash" id="startupSplash" aria-hidden="true">
@@ -1840,6 +1840,16 @@
                     </article>
                     <div class="form-message compact" id="catalogReportMessage"></div>
                 </section>
+                <section class="form-section" data-tab="admin" data-admin-page="Tools">
+                    <div class="section-heading with-action">
+                        <div>
+                            <h2>Trial corrections</h2>
+                            <p>Correct the hound linked to a trial entry while keeping its courses, blanket colors, scores and placements.</p>
+                        </div>
+                        <button type="button" id="openHoundSwap" class="secondary" data-archive-allowed="true">Swap Hound</button>
+                    </div>
+                    <div id="houndSwapResult" class="form-message compact" role="status"></div>
+                </section>
                 <section class="form-section system-test-panel" data-tab="admin" data-admin-page="Tools">
                     <div class="section-heading with-action">
                         <div>
@@ -2122,6 +2132,7 @@
             <label class="switch"><input type="checkbox" id="contactJudges"> Include assigned judges</label>
             <button type="button" class="primary small" id="copyContactEmails">Copy BCC emails</button>
             <button type="button" class="secondary small" id="copyContactPhones">Copy numbers for texting</button>
+            <button type="button" class="primary small" id="openBroadcast">Broadcast Text</button>
             <button type="button" class="secondary small" id="printContacts">Print this day</button>
         </div>
         <p class="field-note">All saved entries for this day, including unpaid entries. Paste emails into BCC to keep addresses private.</p>
@@ -2138,6 +2149,57 @@
                 </table>
             </div>
         </div>
+    </dialog>
+    <dialog id="broadcast" aria-labelledby="broadcastTitle">
+        <div class="sms-bar"><h2 id="broadcastTitle">Broadcast Text</h2>
+            <button type="button" class="secondary small" id="smsClose">Close</button></div>
+        <p>One QR code for all selected numbers. HALO creates it locally. Anyone who scans it can read the numbers and message.</p>
+        <div id="smsSetup">
+            <details><summary id="smsDaysLabel"></summary><div id="smsDays"></div></details>
+            <div class="sms-bar"><strong id="smsCount" role="status"></strong>
+                <button type="button" class="secondary small" id="smsAll">Select all</button>
+                <button type="button" class="secondary small" id="smsNone">Clear all</button></div>
+            <div id="smsPeople"></div>
+            <p id="smsMissing"></p>
+            <div class="sms-options">
+                <label>Phone<select id="smsMode">
+                    <option value="android">Android · Google Messages mass text</option>
+                    <option value="iphone">iPhone · Apple Shortcuts</option>
+                    <option value="copy">Copy numbers as text</option>
+                </select></label>
+                <label>Start a message<select id="smsTemplate">
+                    <option value="">Custom message</option>
+                    <option>Cancellation</option><option>Weather delay</option><option>Reminder</option>
+                </select></label>
+            </div>
+            <label>Message<textarea id="smsText" rows="3" maxlength="350" placeholder="Include the club, trial day and what participants need to know."></textarea></label>
+            <div id="smsRisk">
+                <p>In Google Messages, choose Settings → Advanced → Group messaging → Mass text. Some cameras or apps drop numbers or create a group chat, exposing phone numbers. Test with two trusted numbers first.</p>
+                <label><input type="checkbox" id="smsConsent"> I enabled Mass text and will check for individual SMS delivery before sending.</label>
+            </div>
+            <details id="smsHelp" hidden>
+                <summary>One-time iPhone shortcut setup</summary>
+                <p>The iPhone Camera alone cannot reliably address a private broadcast. Create a shortcut in Apple Shortcuts with these actions. Test it with your own number first.</p>
+                <ol>
+                    <li>Add <b>Scan QR/Bar Code</b>, then <b>Split Text</b> by New Lines.</li>
+                    <li>Add <b>Get Item from List</b> and choose First Item. Rename its output Message.</li>
+                    <li>Add <b>Repeat with Each</b> using the full Split Text result. Inside the loop, add <b>If</b> Repeat Index is greater than 1.</li>
+                    <li>Inside If, add <b>Send Message</b> with Message as the text and Repeat Item as the recipient. Keep Show When Run enabled to review each text.</li>
+                </ol>
+                <p>Only scan codes you trust. Each line after the message is a separate recipient.</p>
+            </details>
+            <button type="button" class="primary" id="smsStart">Create QR code</button>
+        </div>
+        <div id="smsScan" hidden>
+            <div class="sms-bar"><strong id="smsProgress" role="status"></strong>
+                <button type="button" class="secondary small" id="smsBack">Edit list or message</button></div>
+            <p id="smsNames"></p>
+            <p id="smsGuide"></p>
+            <div id="smsQR" role="img" aria-label="Scan with your phone camera"></div>
+            <p id="smsPreview"></p>
+            <p>HALO cannot confirm delivery. Your carrier’s recipient limits and messaging rates apply.</p>
+        </div>
+        <p id="smsError" role="alert"></p>
     </dialog>
     <dialog id="runoffOverride" aria-labelledby="runoffOverrideTitle">
         <h2 id="runoffOverrideTitle">Edit runoff lineup</h2>
@@ -2204,7 +2266,35 @@
             <button type="submit" class="primary" id="saveRefunds">Save record</button>
         </form>
     </dialog>
-    <script src="script.js?v=refunds-2"></script>
+    <dialog id="houndSwap" aria-labelledby="swapHeading">
+        <h2 id="swapHeading">Swap Hound</h2>
+        <p>Correct one trial at a time. Existing master hounds and other trial dates stay unchanged.</p>
+        <label>Trial, including archived trials<select id="swapTrial"></select></label>
+        <div class="swap-fields">
+            <label>Find the wrong entry<input type="search" id="swapEntrySearch" placeholder="Name, owner or registration"></label>
+            <label>Trial spot<select id="swapEntry"></select></label>
+        </div>
+        <label>Replacement source<select id="swapSource">
+            <option value="form">Saved Jotform for this entry</option>
+            <option value="master">Existing hound in Hound DB</option>
+            <option value="exchange">Exchange two hounds entered in this stake</option>
+        </select></label>
+        <div class="swap-fields" id="swapLookup">
+            <label>Find correct hound<input type="search" id="swapSearch" placeholder="Name, owner or registration"></label>
+            <label>Correct hound<select id="swapTarget"></select></label>
+        </div>
+        <div id="swapPreview" aria-live="polite"></div>
+        <p id="swapNotice" role="alert"></p>
+        <label class="swap-confirm"><input type="checkbox" id="swapConfirm"><span id="swapConfirmLabel"></span></label>
+        <div class="button-row">
+            <button type="button" id="closeHoundSwap" class="secondary">Cancel</button>
+            <button type="button" id="applyHoundSwap" class="primary" disabled>Back up and apply swap</button>
+        </div>
+        <details><summary>Correction history for this trial</summary><div id="swapHistory"></div></details>
+    </dialog>
+    <script src="script.js?v=hound-swap-1"></script>
+    <script src="vendor/qrcode.js"></script>
+    <script src="broadcast.js?v=1"></script>
     <script src="hound_database_import.js?v=20260810-mac-file-picker"></script>
     <script src="help.js?v=20260930-qc-book"></script>
     <script src="system_tests.js?v=refunds-1"></script>

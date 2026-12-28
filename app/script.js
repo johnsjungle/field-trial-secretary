@@ -2869,6 +2869,7 @@ function readForm() {
     data.bobRunoffOutcomes = existing && existing.bobRunoffOutcomes ? existing.bobRunoffOutcomes : {};
     data.separateBobByBreed = existing?.separateBobByBreed || {};
     data.runoffJudgeSheets = existing?.runoffJudgeSheets || [];
+    data.houndCorrections = existing?.houndCorrections || [];
     data.resultState = existing && existing.resultState ? existing.resultState : {};
     data.printStatus = existing && existing.printStatus ? existing.printStatus : {};
     data.printStatusFingerprints = existing && existing.printStatusFingerprints ? existing.printStatusFingerprints : {};
@@ -25903,8 +25904,14 @@ function createHoundFromImportedEntry(imported) {
         return existing;
     }
 
+    const hound = newImportedMasterHound(imported);
+    masterHounds = [hound, ...masterHounds];
+    return hound;
+}
+
+function newImportedMasterHound(imported) {
     const now = new Date().toISOString();
-    const hound = normalizeLciHoundShape({
+    return normalizeLciHoundShape({
         id: crypto.randomUUID(),
         callName: imported.callName || imported.registeredName || 'Imported Hound',
         registeredName: imported.registeredName || imported.callName || '',
@@ -25935,8 +25942,6 @@ function createHoundFromImportedEntry(imported) {
         createdAt: now,
         updatedAt: now,
     });
-    masterHounds = [hound, ...masterHounds];
-    return hound;
 }
 
 function missingEntryImportTrialDates() {
@@ -27832,7 +27837,7 @@ async function initializeResilientStorage() {
     }
 }
 
-function render() {
+function render({ recalculate = true } = {}) {
     normalizeSelectedTrialForArchiveFilter();
     renderTrialList();
     renderActiveBadge();
@@ -27840,7 +27845,7 @@ function render() {
     renderDatabaseIntegrityStatus();
 
     const selected = trials.find((trial) => trial.id === selectedTrialId);
-    if (selected && recalculateTrialResults(selected)) {
+    if (recalculate && selected && recalculateTrialResults(selected)) {
         saveTrials();
     }
     renderTrialGuide(selected || null);
@@ -28072,6 +28077,270 @@ document.getElementById('entryOwnerSeparationGroup').addEventListener('input', (
 document.getElementById('houndDatabaseSearch').addEventListener('input', render);
 document.getElementById('reviewRepeatedFirstTimeButton')?.addEventListener('click', reviewRepeatedFirstTimeImports);
 document.getElementById('saveEntryGridButton')?.addEventListener('click', saveEntryGridChanges);
+function swapHoundFromJotform(entry, directory) {
+    let raw;
+    try { raw = JSON.parse(entry.jotformRaw || '{}'); }
+    catch { throw Error('Cannot read this saved form. Choose an existing hound instead.'); }
+    const imported = parseJotformFlatObject(raw);
+    const number = clean(imported.registrationNumber);
+    if (!number || !imported.registeredName || !imported.callName || !imported.breed || !imported.owner) {
+        throw Error('The saved form is missing identity details. Add the correct dog in Hound DB and choose it here.');
+    }
+    // Match by the submitted registration only. A repeated call name caused the original mismatch.
+    const matches = directory.filter(h => getHoundRegistrations(h).some(r => clean(r.number) === number));
+    if (matches.length > 1) throw Error('Multiple master records have this registration. Review them in Hound DB.');
+    const existing = matches[0];
+    if (existing && clean(existing.registeredName) !== clean(imported.registeredName)) {
+        throw Error('The registration belongs to a different registered name in Hound DB. Review it before continuing.');
+    }
+    const street = String(raw['Street Address'] || raw.Address || '').replace(/^Street Address:\s*/i, '');
+    const parts = (street + ' ' + (raw.Province || '')).match(/^(.+?)City:\s*(.+?)State\s*\/\s*(?:Province:\s*)?(.+?)Postal\s*\/\s*Zip Code:\s*(.+)$/i);
+    if (parts) {
+        [imported.ownerAddress, imported.ownerCity, imported.ownerState, imported.ownerPostalCode] = parts.slice(1).map(s => s.trim());
+    }
+    imported.ownerPhone ||= raw['Phone Number'] || '';
+    const hound = existing || newImportedMasterHound(imported);
+    const registration = getHoundRegistrations(hound).find(r => clean(r.number) === number);
+    return { hound, registration, create: !existing, handler: imported.handler, source: 'Saved Jotform' };
+}
+
+function trialSwapIdentity(entry) {
+    const keys = ['houndId', 'callName', 'registeredName', 'registrationNumber', 'registry', 'registrationType',
+        'registrationVerificationStatus', 'sex', 'dob', 'breeder', 'sire', 'dam', 'owner', 'ownerEmail', 'ownerPhone',
+        'ownerAddress', 'ownerCity', 'ownerState', 'ownerPostalCode', 'ownerCountry', 'handler', 'signatureName'];
+    return Object.fromEntries(keys.map(key => [key, entry[key] ?? '']));
+}
+
+function planHoundSwap(trial, entryId, target) {
+    const original = trial.entries.find(e => e.id === entryId);
+    if (!original) throw Error('Choose the entry to correct.');
+    const { hound, registration, exchange } = target;
+    if (!hound?.id || !hound.registeredName || !hound.callName) throw Error('Select a hound with a call name and registered name.');
+    if (hound.id === original.houndId) throw Error('This entry already uses that master hound.');
+    if (clean(normalizeBreedCode(hound.breed)) !== clean(normalizeBreedCode(original.breed))) {
+        throw Error('Choose the same breed. This correction keeps the original breed and stake.');
+    }
+    const numbers = new Set(getHoundRegistrations(hound).map(r => clean(r.number)).filter(Boolean));
+    if (trial.entries.some(e => e.id !== entryId && e.id !== exchange?.id &&
+        (e.houndId === hound.id || numbers.has(clean(e.registrationNumber))))) {
+        throw Error('That hound is already entered. Choose the exchange option to swap two spots in this stake.');
+    }
+    const replacements = new Map();
+    if (exchange) {
+        if (!trial.entries.includes(exchange) || exchange.houndId !== hound.id || !original.houndId
+            || exchange.className !== original.className || clean(exchange.breed) !== clean(original.breed)) {
+            throw Error('Exchange requires two distinct hounds in the same breed and stake.');
+        }
+        replacements.set(original.id, trialSwapIdentity(exchange));
+        replacements.set(exchange.id, trialSwapIdentity(original));
+    } else {
+        if (!registration?.number) throw Error('Choose a hound with a registration number.');
+        replacements.set(original.id, trialSwapIdentity({
+            ...hound, houndId: hound.id, registrationNumber: registration.number, registry: registration.registry,
+            registrationType: registration.type, registrationVerificationStatus: registration.verificationStatus,
+            handler: target.handler || hound.owner, signatureName: hound.owner,
+        }));
+    }
+    const next = structuredClone(trial);
+    const now = new Date().toISOString();
+    const changes = [];
+    for (const e of next.entries) {
+        const replacement = replacements.get(e.id);
+        if (!replacement) continue;
+        changes.push({ entryId: e.id, before: trialSwapIdentity(e), after: replacement });
+        Object.assign(e, replacement, { updatedAt: now });
+    }
+    function sync(value) {
+        if (!value || typeof value !== 'object') return;
+        const identity = replacements.get(value.entryId);
+        if (identity) {
+            for (const [key, field] of Object.entries(identity)) if (key in value) value[key] = field;
+            if ('name' in value) value.name = identity.callName || identity.registeredName;
+        }
+        Object.values(value).forEach(sync);
+    }
+    sync(next.preliminaryDraw);
+    sync(next.bobRunoffs);
+    sync(next.scorebook);
+    for (const test of next.akcTests || []) {
+        const identity = replacements.get(test.sourceEntryId);
+        if (identity) Object.assign(test, window.AkcTests.houndSnapshot({ ...identity, breed: test.breed }));
+    }
+    if (trial.runPlanEntriesFingerprint === entrySetupFingerprint(trial.entries)) {
+        next.runPlanEntriesFingerprint = entrySetupFingerprint(next.entries);
+    }
+    if (trial.preliminaryDraw?.entriesFingerprint === entryDrawFingerprint(trial.entries)) {
+        next.preliminaryDraw.entriesFingerprint = entryDrawFingerprint(next.entries);
+    }
+    next.houndCorrections = [...(trial.houndCorrections || []), {
+        at: now, source: target.source, changes, archivedAt: trial.archivedAt || '',
+        archivePackageName: trial.archivePackageName || '', archivePackagePath: trial.archivePackagePath || '',
+        paperworkSubmittedAt: trial.paperworkSubmittedAt || '',
+    }];
+    if (trial.archivedAt) {
+        next.archivedAt = '';
+        next.archiveUnlockedAt = now;
+    }
+    next.updatedAt = now;
+    return next;
+}
+
+function setupHoundSwap() {
+    const el = id => document.getElementById(id);
+    const dialog = el('houndSwap'), trialSelect = el('swapTrial'), entrySelect = el('swapEntry');
+    const searchEntry = el('swapEntrySearch'), source = el('swapSource'), search = el('swapSearch');
+    const targetSelect = el('swapTarget'), preview = el('swapPreview'), notice = el('swapNotice');
+    const confirm = el('swapConfirm'), apply = el('applyHoundSwap'), close = el('closeHoundSwap');
+    const describe = h => [h.callName, h.registeredName, h.registrationNumber, h.owner].filter(Boolean).join(' · ');
+    let trial, entry, targets, plan, busy = false;
+    function showPreview() {
+        plan = null;
+        confirm.checked = false;
+        apply.disabled = confirm.disabled = true;
+        preview.replaceChildren();
+        notice.textContent = '';
+        el('swapConfirmLabel').textContent = 'Review the trial and both identities before applying.';
+        if (!entry) return;
+        try {
+            const target = source.value === 'form' ? swapHoundFromJotform(entry, masterHounds) : targets[targetSelect.value];
+            if (!target) return;
+            const updated = planHoundSwap(trial, entry.id, target);
+            const corrected = updated.entries.find(e => e.id === entry.id);
+            for (const [title, h] of [['Current entry', entry], [target.create ? 'Create in Hound DB and assign' :
+                target.exchange ? 'Exchange with this entry' : 'Assign existing hound', corrected]]) {
+                const card = document.createElement('div');
+                const heading = document.createElement('strong');
+                heading.textContent = title;
+                card.append(heading, document.createTextNode('\n' + [h.callName, h.registeredName,
+                    [h.breed, h.className, h.registry, h.registrationNumber].filter(Boolean).join(' · '),
+                    [h.sex, h.dob].filter(Boolean).join(' · '), h.owner, h.ownerEmail, h.ownerPhone,
+                    [h.ownerAddress, h.ownerCity, h.ownerState, h.ownerPostalCode].filter(Boolean).join(', '),
+                    h.handler && 'Handler · ' + h.handler].filter(Boolean).join('\n')));
+                preview.append(card);
+            }
+            notice.textContent = [
+                target.exchange ? 'The two identities will trade spots.' : 'Only the selected spot will change.',
+                'Scores, draws, payments and attachments stay with each spot. Check the certificates and reprint affected paperwork.',
+                trial.paperworkSubmittedAt && 'Paperwork was already submitted. Notify the association of any correction.',
+                trial.archivedAt && 'This unlocks the trial. The original archive file stays intact. Create a corrected archive after review.',
+            ].filter(Boolean).join(' ');
+            el('swapConfirmLabel').textContent = 'I verified the identities and documents. ' +
+                (trial.archivedAt ? 'Unlock and correct ' : 'Correct ') + trial.trialName + ' (' + trial.startsOn + ').';
+            plan = {updated, target, before: JSON.stringify(trial), directory: masterHounds};
+            confirm.disabled = false;
+        } catch (error) { notice.textContent = error.message; }
+    }
+    function showTargets() {
+        el('swapLookup').hidden = source.value === 'form' || !entry;
+        targets = [];
+        const query = clean(search.value);
+        if (entry && source.value === 'master' && query) {
+            for (const hound of masterHounds) {
+                if (hound.id === entry.houndId || !houndMatchesSearch(hound, query)) continue;
+                for (const registration of getHoundRegistrations(hound)) {
+                    targets.push({hound, registration, source: 'Hound DB'});
+                }
+            }
+        } else if (entry && source.value === 'exchange') {
+            targets = trial.entries.filter(e => e.id !== entry.id && e.breed === entry.breed &&
+                e.className === entry.className && houndMatchesSearch(e, query))
+                .map(e => ({hound: {...e, id: e.houndId}, exchange: e, source: 'Exchange'}));
+        }
+        targetSelect.replaceChildren(new Option(targets.length ? 'Choose the correct hound' :
+            query || source.value === 'exchange' ? 'No matching hounds' : 'Type to search Hound DB', ''));
+        targets.forEach(({hound, registration}, i) => targetSelect.add(new Option(
+            describe({...hound, registrationNumber: registration?.number || hound.registrationNumber}), i)));
+        showPreview();
+    }
+    function chooseEntry() {
+        entry = trial?.entries?.find(e => e.id === entrySelect.value);
+        search.value = '';
+        source.value = entry?.jotformRaw ? 'form' : 'master';
+        source.options[0].disabled = !entry?.jotformRaw;
+        showTargets();
+    }
+    function showEntries() {
+        const query = clean(searchEntry.value);
+        const entries = (trial?.entries || []).filter(e => houndMatchesSearch(e, query))
+            .sort((a,b) => String(a.callName).localeCompare(String(b.callName)));
+        entrySelect.replaceChildren(new Option(entries.length ? 'Choose the entry to correct' : 'No matching entries', ''));
+        for (const e of entries) entrySelect.add(new Option(e.className + ' · ' + describe(e), e.id));
+        if (entries.length === 1) entrySelect.value = entries[0].id;
+        chooseEntry();
+    }
+    function chooseTrial() {
+        trial = trials.find(t => t.id === trialSelect.value);
+        searchEntry.value = '';
+        el('swapHistory').textContent = (trial?.houndCorrections || []).map(log =>
+            new Date(log.at).toLocaleString() + ' · ' + log.changes.map(c => describe(c.before) + ' → ' + describe(c.after)).join(' / ')
+        ).join('\n') || 'No corrections recorded.';
+        showEntries();
+    }
+    el('openHoundSwap').onclick = () => {
+        if (editingEntryId || entryGridDrafts.size) return showMessage(el('houndSwapResult'), 'Finish entry edits before swapping a hound.', 'warning');
+        trialSelect.replaceChildren(new Option('Choose a trial', ''));
+        for (const t of catalogReportTrialsInDateOrder()) {
+            trialSelect.add(new Option([t.startsOn, t.trialName, t.archivedAt && 'Archived'].filter(Boolean).join(' · '), t.id));
+        }
+        trialSelect.value = selectedTrialId || '';
+        chooseTrial();
+        dialog.showModal();
+    };
+    trialSelect.onchange = chooseTrial;
+    searchEntry.oninput = showEntries;
+    entrySelect.onchange = chooseEntry;
+    source.onchange = () => { search.value = ''; showTargets(); };
+    search.oninput = showTargets;
+    targetSelect.onchange = showPreview;
+    confirm.onchange = () => { apply.disabled = !plan || !confirm.checked; };
+    close.onclick = () => dialog.close();
+    dialog.oncancel = event => { if (busy) event.preventDefault(); };
+    apply.onclick = async () => {
+        if (!plan || !confirm.checked || busy) return;
+        busy = true;
+        dialog.inert = true;
+        notice.textContent = 'Backing up the database…';
+        const current = plan;
+        function validate() {
+            if (masterHounds !== current.directory || !trials.includes(trial) || JSON.stringify(trial) !== current.before)
+                throw Error('Trial or hound data changed. Close and reopen Swap Hound.');
+        }
+        try {
+            validate();
+            if (!sqliteModeAvailable || !sqliteLoadComplete) throw Error('Open the SQLite version of HALO to back up and correct this trial.');
+            await saveToSQLite();
+            const backup = await apiRequest('/api/backup', {method:'POST', body:'{}'});
+            if (!backup.backupPath) throw Error('Could not verify the backup. No swap was applied.');
+            validate();
+            const snapshot = makeBackupSnapshot();
+            snapshot.data.trials = trials.map(t => t === trial ? current.updated : t);
+            if (current.target.create) snapshot.data.masterHounds = [current.target.hound, ...masterHounds];
+            clearTimeout(sqliteSaveTimer);
+            const saved = await apiRequest('/api/state', {method:'POST', body:JSON.stringify({state:snapshot})});
+            trials = snapshot.data.trials;
+            masterHounds = snapshot.data.masterHounds;
+            plan = null;
+            dialog.close();
+            setSaveStatus('saved', saved.savedToSQLiteAt || new Date().toISOString());
+            saveBrowserCacheValue(storageKey, trials);
+            saveBrowserCacheValue(houndStorageKey, masterHounds);
+            queueBrowserSafetyBackup();
+            undoStatusLoaded = false;
+            render({ recalculate: false });
+            showMessage(el('houndSwapResult'), 'Corrected ' + trial.trialName + ' · ' + trial.startsOn +
+                '. Review the paperwork' + (trial.archivedAt ? ' and archive the corrected trial again' : '') + '. Backup saved to ' + backup.backupPath, 'success');
+        } catch (error) {
+            if (dialog.open) notice.textContent = error.message;
+            else showMessage(el('houndSwapResult'), 'The database was updated. Reload HALO to refresh the display. ' + error.message, 'warning');
+        } finally {
+            busy = false;
+            dialog.inert = false;
+        }
+    };
+}
+
+setupHoundSwap();
+
 function refundOwnerGroups(trial, day) {
     const groups = new Map();
     const entries = quickCountTrialDays(trial).length > 1 ? quickCountEntriesForDay(trial, day) : trial.entries || [];

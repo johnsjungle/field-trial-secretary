@@ -1072,6 +1072,19 @@ body:has(.trial-guide-card[open]) .trial-form {
     margin: 12px 0;
 }
 
+#houndSwap { width: min(870px, 94vw); max-height: 92vh; padding: 22px; color: inherit; border: 1px solid #b8c7c5; border-radius: 8px; }
+#houndSwap::backdrop { background: rgb(10 35 31 / 45%); }
+#houndSwap .swap-fields, #swapPreview { display: grid; gap: 12px; grid-template-columns: minmax(190px, 1fr) minmax(0, 2fr); }
+#houndSwap [hidden] { display: none; }
+#houndSwap label { display: grid; gap: 5px; min-width: 0; margin-bottom: 12px; }
+#houndSwap select, #houndSwap input { width: 100%; min-width: 0; }
+#houndSwap .swap-confirm { display: flex; gap: 10px; align-items: center; }
+#houndSwap .swap-confirm input { width: 20px; height: 20px; flex-shrink: 0; }
+#swapPreview { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+#swapPreview > div { background: #edf3f1; padding: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+#swapNotice { color: #823800; }
+#houndSwap details { margin-top: 18px; }
+@media (max-width: 650px) { #houndSwap .swap-fields { grid-template-columns: 1fr; } }
 #refundDialog {
     width: min(1200px, 95vw);
     max-height: 92vh;
@@ -4525,3 +4538,20 @@ button.button-activity.button-activity-complete::after {
     margin-top: 4px;
 }
 .import-preview-input[aria-invalid="true"] { border-color: #9b271e; }
+
+#broadcast { width: min(760px, 94vw); max-height: 92vh; overflow: auto; padding: 20px; border: 1px solid #b8c7c5; color: inherit; }
+#broadcast::backdrop { background: rgb(10 35 31 / 50%); }
+#broadcast .sms-bar, #broadcast .sms-options { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:10px 0; }
+#broadcast .sms-bar > :first-child { margin:0 auto 0 0; }
+#broadcast .sms-options label { flex:1 1 260px; min-width:0; }
+#broadcast :is(select, textarea) { width:100%; display:block; margin-top:5px; }
+#broadcast :is(details, #smsRisk) { margin:12px 0; background:#f1f6f4; padding:10px; }
+#broadcast :is(#smsDays,#smsPeople) { max-height:22vh; overflow:auto; }
+#broadcast :is(#smsDays,#smsPeople,#smsRisk) label { display:flex; align-items:center; gap:10px; padding:6px; overflow-wrap:anywhere; }
+#broadcast input[type=checkbox] { width:18px; height:18px; flex:none; }
+#broadcast [hidden] { display:none; }
+#smsPeople { border:1px solid #b8c7c5; }
+#smsPeople label:nth-child(even) { background:#f6f8f7; }
+#smsMissing, #smsError { color:#8b3900; font-weight:bold; }
+#smsQR svg { display:block; margin:auto; max-width:100%; height:auto; }
+#smsPreview { white-space:pre-wrap; overflow-wrap:anywhere; }

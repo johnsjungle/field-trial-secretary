@@ -2,14 +2,53 @@
   "schemaVersion": 1,
   "versions": [
     {
-      "version": "2026.12.28.1",
+      "version": "2026.12.28.2",
       "date": "2026-12-28",
       "channel": "stable",
       "status": "pending",
-      "summary": "Track cancellations and refunds across trials, select a full day of entries, copy daily contact lists, correct BOB and tie lineups after forfeits, attach signed runoff sheets and flag invalid import codes.",
-      "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.1",
+      "summary": "Correct hound identities in a single trial while keeping scores and draws. Create one QR code for selected trial contacts. Includes a macOS updater fix.",
+      "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.2",
       "downloads": {},
-      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.1"
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.2"
+    },
+    {
+      "version": "2026.12.28.1",
+      "date": "2026-12-28",
+      "summary": "Track cancellations and refunds across trials, select a full day of entries, copy daily contact lists, correct BOB and tie lineups after forfeits, attach signed runoff sheets and flag invalid import codes.",
+      "channel": "stable",
+      "status": "available",
+      "downloads": {
+        "windows": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/Field-Trial-Secretary-2026.12.28.1-portable-20261228-124227.zip",
+        "intel": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/Field-Trial-Secretary-2026.12.28.1-macOS-x86_64.dmg",
+        "appleSilicon": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/Field-Trial-Secretary-2026.12.28.1-macOS-arm64.dmg",
+        "linuxDeb": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/HALO-2026.12.28.1-Ubuntu-amd64.deb",
+        "linuxAppImage": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/HALO-2026.12.28.1-x86_64.AppImage"
+      },
+      "updates": {
+        "windows": {
+          "url": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/Field-Trial-Secretary-2026.12.28.1-portable-20261228-124227.zip",
+          "sha256": "b17359f993d3f7802f5d4c90f8820ed9d6782c2b506b97866fb7758e57c2950b"
+        },
+        "intel": {
+          "url": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/Field-Trial-Secretary-2026.12.28.1-macOS-x86_64.dmg",
+          "sha256": "cef306532de9d48890394f0a83f7751312a9c1be0fce290e96c26c53e9e748bb"
+        },
+        "appleSilicon": {
+          "url": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/Field-Trial-Secretary-2026.12.28.1-macOS-arm64.dmg",
+          "sha256": "9bd7422ab54ed5b9672d4ec2fe21e3d7319d3dcc331b9bcdbff469ace114666e"
+        },
+        "linuxDeb": {
+          "url": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/HALO-2026.12.28.1-Ubuntu-amd64.deb",
+          "sha256": "0ed3bd9fe6b132c8d22b72b2493321cc22020e21af242f4d3ed1711e0422c84c"
+        },
+        "linuxAppImage": {
+          "url": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/download/v2026.12.28.1/HALO-2026.12.28.1-x86_64.AppImage",
+          "sha256": "7c92f97f6df88589aaedc2e8a51303d14f3229955e6c3109f69f3924fde2b2b4"
+        }
+      },
+      "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.1",
+      "notesUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.1",
+      "readmeUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.1"
     },
     {
       "version": "2026.12.25.1",
@@ -1384,5 +1423,5 @@
     }
   ],
   "releasesUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases",
-  "generatedAt": "2026-12-25T15:47:51Z"
+  "generatedAt": "2026-12-28T12:48:03Z"
 }

@@ -1,9 +1,9 @@
 {
   "name": "HALO",
-  "version": "2026.12.28.1",
+  "version": "2026.12.28.2",
   "releaseDate": "2026-12-28",
   "channel": "stable",
-  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.1",
+  "releaseUrl": "https://github.com/johnsjungle/field-trial-secretary-updates/releases/tag/v2026.12.28.2",
   "latestVersionUrl": "https://raw.githubusercontent.com/johnsjungle/field-trial-secretary-updates/main/version-index.json",
-  "notes": "Track cancellations and refunds across trials, select a full day of entries, copy daily contact lists, correct BOB and tie lineups after forfeits, attach signed runoff sheets and flag invalid import codes."
+  "notes": "Correct hound identities in a single trial while keeping scores and draws. Create one QR code for selected trial contacts. Includes a macOS updater fix."
 }
