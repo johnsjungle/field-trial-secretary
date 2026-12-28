@@ -809,6 +809,7 @@ def summarize_state_change(previous: dict, current: dict) -> str:
         ("masterHounds", "hound database"),
         ("masterJudges", "judge database"),
         ("masterWorkers", "worker database"),
+        ("refundRecords", "cancellations and refunds"),
         ("formTemplateStatus", "form templates"),
         ("formAlignment", "report alignment"),
         ("entryImportTemplates", "import mappings"),
@@ -2540,7 +2541,7 @@ def generate_asfa_record_sheet_pdf(
             for detail_page in detail_reader.pages:
                 writer.add_page(detail_page)
         if include_signed_judge_sheets:
-            append_signed_judge_sheets_for_group(writer, group)
+            append_signed_judge_sheets_for_group(writer, group, trial)
         if include_first_time_documents and clean_text(group.get("breed")) not in {"BIF", "BIE"}:
             append_first_time_documents_for_group(writer, trial, group, entry_layout, lci_entry_layout)
 
@@ -3193,7 +3194,7 @@ def generate_akc_record_sheet_pdf(
             final_writer.add_page(filled_page)
 
         if include_signed_judge_sheets:
-            append_signed_judge_sheets_for_group(final_writer, group)
+            append_signed_judge_sheets_for_group(final_writer, group, trial)
         if include_first_time_documents and clean_text(group.get("breed")) != "BIF":
             append_first_time_documents_for_group(final_writer, trial, group, entry_layout, lci_entry_layout)
 
@@ -3461,8 +3462,9 @@ def generate_akc_secretary_report_pdf(trial: dict) -> bytes:
     # its appearance stream reliably, so draw the value directly on the line.
     form_fields = {key: value for key, value in fields.items() if key != "text_location"}
     writer.update_page_form_field_values(writer.pages[0], form_fields, auto_regenerate=False, flatten=True)
-    location_overlay = build_akc_secretary_location_overlay(location)
-    writer.pages[0].merge_page(PdfReader(io.BytesIO(location_overlay)).pages[0])
+    if location:
+        location_overlay = build_akc_secretary_location_overlay(location)
+        writer.pages[0].merge_page(PdfReader(io.BytesIO(location_overlay)).pages[0])
     signature_document = read_entry_document((trial.get("secretarySignatureDocument") or {}).get("id"))
     signature_overlay = build_akc_secretary_signature_overlay(
         signature_document,
@@ -5250,9 +5252,9 @@ def append_first_time_documents_for_group(writer: PdfWriter, trial: dict, group:
             append_document_to_writer(writer, document)
 
 
-def append_signed_judge_sheets_for_group(writer: PdfWriter, group: dict) -> None:
+def append_signed_judge_sheets_for_group(writer: PdfWriter, group: dict, trial: dict | None = None) -> None:
     seen_documents: set[str] = set()
-    for document_id in signed_judge_sheet_document_ids_for_group(group):
+    for document_id in signed_judge_sheet_document_ids_for_group(group, trial):
         if not document_id or document_id in seen_documents:
             continue
         seen_documents.add(document_id)
@@ -5262,7 +5264,7 @@ def append_signed_judge_sheets_for_group(writer: PdfWriter, group: dict) -> None
         append_document_to_writer(writer, document)
 
 
-def signed_judge_sheet_document_ids_for_group(group: dict) -> list[str]:
+def signed_judge_sheet_document_ids_for_group(group: dict, trial: dict | None = None) -> list[str]:
     ids: list[str] = []
     for course in group.get("courses") or []:
         for hound in course.get("hounds") or []:
@@ -5273,7 +5275,28 @@ def signed_judge_sheet_document_ids_for_group(group: dict) -> list[str]:
         for hound in course.get("hounds") or []:
             if outcome_requires_signed_judge_sheet(hound.get("finalOutcome")):
                 ids.extend(document_ids_from_hound(hound, "finalSignedJudgeSheetIds", "finalSignedJudgeSheets"))
+            for sheet in (trial or {}).get("runoffJudgeSheets") or []:
+                if sheet.get("entryId") == hound.get("entryId") and sheet.get("id") and runoff_sheet_matches(trial, group, hound, sheet):
+                    ids.append(str(sheet["id"]))
     return ids
+
+
+def runoff_sheet_matches(trial: dict, group: dict, finalist: dict, sheet: dict) -> bool:
+    outcome = sheet.get("outcome")
+    if not outcome_requires_signed_judge_sheet(outcome):
+        return False
+    if sheet.get("drawId"):
+        draws = [*(group.get("runoffs") or []), *(group.get("runoffHistory") or []), *(trial.get("bobRunoffs") or [])]
+        field = "tieBreakOutcome" if sheet.get("tie") else "bobOutcome"
+        return any(
+            hound.get("entryId") == sheet["entryId"] and hound.get(field) == outcome
+            for draw in draws if draw.get("id") == sheet["drawId"]
+            for course in draw.get("courses") or [] for hound in course.get("hounds") or []
+        )
+    if sheet.get("tie"):
+        return finalist.get("tieBreakOutcome") == outcome
+    decision = ((trial.get("bobRunoffOutcomes") or {}).get(sheet.get("itemId")) or {}).get(sheet["entryId"])
+    return (decision.get("value") if isinstance(decision, dict) else decision) == outcome
 
 
 def document_ids_from_hound(hound: dict, id_key: str, record_key: str) -> list[str]:

@@ -23,9 +23,54 @@
 
     function collectClientSystemChecks() {
         const results = [];
+        results.push(check('refunds', 'Entries & Imports', 'Cancellations and refunds stay separate from roll call', () => {
+            const trial = { id: 'first', entries: [
+                { id: 'a', owner: 'Example', callName: 'First', rollCallStatus: 'scratched' },
+                { id: 'b', owner: 'Example', callName: 'Second', rollCallStatus: 'present' },
+            ] };
+            const original = JSON.stringify(trial);
+            const [owner] = refundOwnerGroups(trial, '2026-12-27');
+            assert(owner.dogs.length === 2 && JSON.stringify(trial) === original, 'Roll call affected owner selection.');
+            const first = { ...owner, day: '2026-12-27', trialId: trial.id, id: 'r1', status: 'pending' };
+            const second = { ...first, day: '2026-12-28', trialId: 'second', id: 'r2', status: 'paid' };
+            assert(refundConflict([first], { ...first, id: 'extra' }), 'Duplicate cancellation allowed.');
+            assert(!refundConflict([first], second), 'A different trial day was blocked.');
+            const records = [second, first];
+            same(filteredRefunds(records, 'all', '', '', 'example'), [first, second], 'Multi-day lookup failed.');
+            same(filteredRefunds(records, 'pending', '', '', 'second'), [first], 'Outstanding refund search failed.');
+            same(filteredRefunds(records, 'all', second.day, second.day, ''), [second], 'Date filter failed.');
+            return 'Manual refunds, duplicate prevention and date filters verified';
+        }));
         results.push(check('browser-controls', 'Application', 'Full System Test controls are installed', () => {
             ['runFullSystemTestButton', 'systemTestSummary', 'systemTestResults', 'systemTestSearch', 'systemTestStatusFilter', 'previewTestPaperworkButton'].forEach((id) => assert(document.getElementById(id), `Missing #${id}.`));
             return 'All Admin Tools controls found';
+        }));
+        results.push(check('trial-contacts', 'Entries & Imports', 'Daily contacts deduplicate owners and isolate assigned judges', () => {
+            const trial = {
+                entries: [
+                    { owner: 'Owner', callName: 'A', ownerEmail: 'Test@example.org', ownerPhone: '555-555-0100' },
+                    { owner: 'Owner', callName: 'B', jotformRaw: JSON.stringify({ Email: 'test@example.org', 'Phone Number': '+1 5555550100' }) },
+                    { owner: 'Other', callName: 'C', ownerEmail: 'test@example.org', ownerPhone: '5555550101' },
+                    { owner: 'Missing', jotformRaw: 'broken' }
+                ],
+                akcTests: [{ houndId: 'qc', owner: 'Test owner', testType: 'QC' }],
+                runPlan: [{ judge1: 'Judge A' }, { judge1: 'Judge A' }],
+                judges: [{ name: 'Judge A', judgeId: 'a' }, { name: 'Judge B', email: 'unused@example.org' }]
+            };
+            const hounds = [{ id: 'qc', owner: 'Test owner', ownerEmail: 'qc@example.org' }];
+            const judges = [{ id: 'a', name: 'Judge A', email: 'judge@example.org' }];
+            const contacts = trialContactList(trial, false, judges, hounds);
+            same(contacts.emails, ['test@example.org', 'qc@example.org'], 'Email list mismatch.');
+            same(contacts.phones, ['+15555550100', '+15555550101'], 'Phone copy format or deduplication mismatch.');
+            assert(contacts.rows.length === 4 && contacts.rows.find(r => r.name === 'Owner').phone === '(555) 555-0100', 'Phone display or household grouping mismatch.');
+            same(trialContactPhone('1.416.555.0123'), { display: '(416) 555-0123', number: '+14165550123' }, 'Canadian number mismatch.');
+            assert(trialContactPhone('+44 7700 900123').number === '+447700900123', 'Explicit international number lost.');
+            for (const phone of ['555-0100', '410-555-0123 ext 4', '+1 410 555', '0000000000', '4105550100, 4105550101']) {
+                assert(!trialContactPhone(phone).number, 'Unusable number copied.');
+            }
+            assert(contacts.rows.filter(row => row.verify).length === 2, 'Conflicting numbers should be flagged.');
+            same(trialContactList(trial, true, judges, hounds).emails, [...contacts.emails, 'judge@example.org'], 'Assigned judge selection mismatch.');
+            return 'Owners, Jotform fallback, QC, conflicting numbers and optional judges checked';
         }));
         results.push(check('rules-associations', 'Association Rules', 'ASFA and AKC scoring profiles remain distinct', () => {
             assert(root.FTSAssociationRules.profileForAssociation('ASFA').judgeScoreMaximum === 100, 'ASFA maximum must be 100 per judge.');

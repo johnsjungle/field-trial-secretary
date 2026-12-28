@@ -2,6 +2,7 @@ const storageKey = 'fieldTrialSecretary.trials.v1';
 const houndStorageKey = 'fieldTrialSecretary.masterHounds.v1';
 const judgeStorageKey = 'fieldTrialSecretary.masterJudges.v1';
 const workerStorageKey = 'fieldTrialSecretary.masterWorkers.v1';
+const refundStorageKey = 'fieldTrialSecretary.refunds.v1';
 const formTemplateStatusKey = 'fieldTrialSecretary.formTemplateStatus.v1';
 const formAlignmentKey = 'fieldTrialSecretary.formAlignment.v1';
 const entryImportTemplateKey = 'fieldTrialSecretary.entryImportTemplates.v1';
@@ -1059,6 +1060,7 @@ let masterHounds = loadJson(houndStorageKey);
 masterHounds = normalizeLoadedHounds(masterHounds);
 let masterJudges = loadJson(judgeStorageKey);
 let masterWorkers = loadJson(workerStorageKey);
+let refundRecords = loadJson(refundStorageKey);
 let formTemplateStatus = loadJson(formTemplateStatusKey);
 let formAlignment = normalizeFormAlignment(loadJson(formAlignmentKey));
 let entryImportTemplates = loadJson(entryImportTemplateKey);
@@ -1475,6 +1477,7 @@ function makeBackupSnapshot() {
             masterHounds,
             masterJudges,
             masterWorkers,
+            refundRecords,
             formTemplateStatus,
             formAlignment,
             entryImportTemplates,
@@ -1908,6 +1911,7 @@ function applyBackupSnapshot(backup, { queueServerSave = true } = {}) {
     masterHounds = normalizeLoadedHounds(Array.isArray(backup.data.masterHounds) ? backup.data.masterHounds : []);
     masterJudges = Array.isArray(backup.data.masterJudges) ? backup.data.masterJudges : [];
     masterWorkers = Array.isArray(backup.data.masterWorkers) ? backup.data.masterWorkers : [];
+    refundRecords = Array.isArray(backup.data.refundRecords) ? backup.data.refundRecords : [];
     formTemplateStatus = backup.data.formTemplateStatus && !Array.isArray(backup.data.formTemplateStatus)
         ? backup.data.formTemplateStatus
         : {};
@@ -1921,6 +1925,7 @@ function applyBackupSnapshot(backup, { queueServerSave = true } = {}) {
     saveBrowserCacheValue(judgeStorageKey, masterJudges);
     saveBrowserCacheValue(workerStorageKey, masterWorkers);
     saveBrowserCacheValue(formTemplateStatusKey, formTemplateStatus);
+    saveBrowserCacheValue(refundStorageKey, refundRecords);
     saveBrowserCacheValue(formAlignmentKey, formAlignment);
     saveBrowserCacheValue(entryImportTemplateKey, entryImportTemplates);
     saveBrowserCacheValue(deletedTrialsKey, deletedTrials);
@@ -2862,6 +2867,8 @@ function readForm() {
     data.runoffOrder = existing && Array.isArray(existing.runoffOrder) ? existing.runoffOrder : [];
     data.bobRunoffs = existing && Array.isArray(existing.bobRunoffs) ? existing.bobRunoffs : [];
     data.bobRunoffOutcomes = existing && existing.bobRunoffOutcomes ? existing.bobRunoffOutcomes : {};
+    data.separateBobByBreed = existing?.separateBobByBreed || {};
+    data.runoffJudgeSheets = existing?.runoffJudgeSheets || [];
     data.resultState = existing && existing.resultState ? existing.resultState : {};
     data.printStatus = existing && existing.printStatus ? existing.printStatus : {};
     data.printStatusFingerprints = existing && existing.printStatusFingerprints ? existing.printStatusFingerprints : {};
@@ -11386,6 +11393,125 @@ async function buildRunoffDraw(groupId, tie) {
     render();
 }
 
+function planRunoffOverride(source, breed, separate, choices) {
+    if (source.archivedAt) throw Error('Archived trials are read-only.');
+    const trial = structuredClone(source);
+    const key = clean(breed);
+    const bobKey = 'bob:' + key;
+    const sameBreed = draw => clean(draw.breed) === key;
+    const affected = (trial.bobRunoffs || []).filter(draw => sameBreed(draw)
+        && (draw.key === bobKey || draw.key.startsWith('combined:')));
+    const keys = new Set([bobKey, ...affected.map(draw => draw.key)]);
+    const decisions = Object.entries(trial.bobRunoffOutcomes || {})
+        .filter(([id]) => keys.has(id) || id.startsWith('combined:' + key + ':'))
+        .flatMap(([, values]) => Object.values(values).map(normalizedBobOutcome));
+    if (decisions.some(d => d.judge1 || d.judge2 || d.score || (d.value && d.value !== 'forfeit'))
+        || affected.some(draw => draw.key.startsWith('combined:') && runoffRows(draw).some(({hound}) => hound.bobOutcome))
+        || affected.some(draw => runoffRows(draw).some(({hound: h}) =>
+            h.bobJudge1Score || h.bobJudge2Score || h.bobScore || (h.bobOutcome && h.bobOutcome !== 'forfeit')
+            || (h.runoffRole === 'tie' && (h.tieBreakJudge1Score || h.tieBreakJudge2Score || h.tieBreakScore || h.tieBreakOutcome))))
+        || trial.bobRunoffs?.some(draw => sameBreed(draw) && draw.key.startsWith('bobtie:'))) {
+        throw Error('This breed has BOB scores, decisions or a further runoff. Review those results before changing the lineup.');
+    }
+    const groups = trial.preliminaryDraw.groups;
+    const candidates = bobStakeCandidatesByBreed(groups, trial).get(key) || [];
+    const winners = candidates.filter(row => !row.placeholder);
+    const outcomes = { ...trial.bobRunoffOutcomes?.[bobKey] };
+    trial.bobRunoffOutcomes = { ...trial.bobRunoffOutcomes, [bobKey]: outcomes };
+    for (const [id, forfeited] of choices) {
+        if (!winners.some(row => row.hound.entryId === id)) throw Error('Only qualified stake winners can be moved into BOB.');
+        if (forfeited && !bobOutcomeForItem(trial, bobKey, id)) {
+            outcomes[id] = { value: 'forfeit', forfeitOrder: nextBobForfeitOrder(trial, bobKey) };
+        } else if (!forfeited) delete outcomes[id];
+    }
+    trial.separateBobByBreed = { ...trial.separateBobByBreed, [key]: separate };
+    trial.bobRunoffs = (trial.bobRunoffs || []).filter(draw => !affected.includes(draw));
+    const items = collectRunoffItems(trial).filter(item => clean(item.breed || item.group?.breed) === key
+        && (item.type === 'bob' || item.type === 'combinedTieBob' || (item.type === 'tie' && unresolvedFirstPlaceTie(item.tie))));
+    for (const item of items.filter(i => i.type === 'combinedTieBob')) {
+        const prior = runoffForTie(item.group, item.tie);
+        if (prior && runoffHasRecordedDecision(prior)) throw Error('The tie already has a decision. Keep the runs separate.');
+        if (prior) item.group.runoffs = item.group.runoffs.filter(draw => draw !== prior);
+    }
+    const lines = items.map(item => {
+        const rows = item.type === 'tie' ? item.tie.rows : item.rows;
+        const names = rows.filter(({hound}) => !hound.tieBreakOutcome && !choices.get(hound.entryId))
+            .map(({hound}) => hound.callName || hound.registeredName || hound.entryId);
+        if (item.type === 'bob' && names.length < 2) throw Error('Use the BOB outcome menu for a walkover. No course is needed.');
+        return item.title + ' — ' + names.join(', ');
+    });
+    if (!lines.length) throw Error('No eligible lineup is available.');
+    const forfeits = winners.filter(row => choices.get(row.hound.entryId)).map(row => row.hound.callName || row.hound.entryId);
+    if (forfeits.length) lines.push('BOB forfeits — ' + forfeits.join(', '));
+    trial.preliminaryDraw = auditDrawChange(trial.preliminaryDraw, 'Runoff lineup · ' + lines.join(' / '));
+    return { trial, lines };
+}
+
+function openRunoffOverride(breed) {
+    const source = readForm();
+    const key = clean(breed);
+    const dialog = document.getElementById('runoffOverride');
+    const mode = document.getElementById('runoffMode');
+    const preview = document.getElementById('runoffPreview');
+    const save = document.getElementById('saveRunoffOverride');
+    const participants = document.getElementById('runoffParticipants');
+    const candidates = bobStakeCandidatesByBreed(source.preliminaryDraw.groups, source).get(key) || [];
+    const choices = new Map();
+    const fingerprint = trial => JSON.stringify([trial.id, trial.archivedAt, trial.preliminaryDraw, trial.bobRunoffs,
+        trial.bobRunoffOutcomes, trial.separateBobByBreed, trial.runoffJudgeSheets, trial.entries]);
+    const before = fingerprint(source);
+    document.getElementById('runoffOverrideTitle').textContent = breed + ' · Edit runoff lineup';
+    mode.value = source.separateBobByBreed[key] ? 'separate' : 'auto';
+    participants.replaceChildren();
+    for (const {hound, group, placeholder} of candidates) {
+        if (placeholder) continue;
+        const label = document.createElement('label');
+        label.textContent = group.stake + ' · ' + (hound.callName || hound.registeredName || hound.entryId);
+        const select = document.createElement('select');
+        select.add(new Option('Run in BOB', 'run'));
+        select.add(new Option('Forfeit BOB', 'forfeit'));
+        select.value = bobOutcomeForItem(source, 'bob:' + key, hound.entryId) === 'forfeit' ? 'forfeit' : 'run';
+        choices.set(hound.entryId, select.value === 'forfeit');
+        select.onchange = () => choices.set(hound.entryId, select.value === 'forfeit');
+        label.appendChild(select);
+        participants.appendChild(label);
+    }
+    const initial = JSON.stringify([mode.value, ...choices]);
+    function refresh() {
+        save.disabled = true;
+        try {
+            const plan = planRunoffOverride(source, breed, mode.value === 'separate', choices);
+            preview.replaceChildren(...plan.lines.map(line => {
+                const div = document.createElement('div');
+                div.textContent = line;
+                return div;
+            }));
+            save.disabled = initial === JSON.stringify([mode.value, ...choices]);
+            return plan;
+        } catch (error) {
+            preview.textContent = error.message;
+        }
+    }
+    dialog.onchange = refresh;
+    document.getElementById('cancelRunoffOverride').onclick = () => dialog.close();
+    save.onclick = () => {
+        const plan = refresh();
+        if (!plan || save.disabled) return;
+        if (before !== fingerprint(readForm())) {
+            preview.textContent = 'Trial changed. Close this window and review the lineup again.';
+            return;
+        }
+        dialog.close();
+        upsertTrial({ ...readForm(), preliminaryDraw: plan.trial.preliminaryDraw,
+            bobRunoffs: plan.trial.bobRunoffs, bobRunoffOutcomes: plan.trial.bobRunoffOutcomes,
+            separateBobByBreed: plan.trial.separateBobByBreed });
+        render();
+        showMessage(runoffMessage, 'Lineup saved for ' + breed + '. Draw the affected courses and repost colors.', 'success');
+    };
+    refresh();
+    dialog.showModal();
+}
+
 function renderRunoffBoard(trial) {
     const board = document.getElementById('runoffBoard');
     if (!board) {
@@ -11447,7 +11573,7 @@ function renderRunoffBoard(trial) {
         card.dataset.runoffItemId = item.id;
         card.classList.toggle('selected-row', item.id === selectedRunoffItemId);
         card.addEventListener('click', (event) => {
-            if (event.target.matches('input, select, button')) {
+            if (event.target.closest('input, select, button, a')) {
                 return;
             }
             selectedRunoffItemId = item.id;
@@ -11492,6 +11618,18 @@ function renderRunoffBoard(trial) {
             : 'Randomly assigns this runoff only to course numbers and blanket colors without changing the other runoff draws.';
         drawButton.addEventListener('click', () => drawSingleRunoff(item.id));
         cardActions.appendChild(drawButton);
+        if (item.type === 'bob' || item.type === 'combinedTieBob') {
+            const forfeits = (trial.entries || []).filter(entry =>
+                bobOutcomeForItem(trial, 'bob:' + clean(item.breed), entry.id) === 'forfeit');
+            if (forfeits.length) meta.textContent += ' · BOB forfeits — ' + forfeits.map(e => e.callName || e.registeredName).join(', ');
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'secondary small';
+            edit.textContent = 'Edit Runoff Lineup';
+            edit.disabled = Boolean(trial.archivedAt);
+            edit.onclick = () => openRunoffOverride(item.breed);
+            cardActions.appendChild(edit);
+        }
         const currentRunoffDraw = drawnRunoffForItem(trial, item);
         if (currentRunoffDraw) {
             cardActions.appendChild(manualDrawToggleButton(`runoff:${item.id}`));
@@ -11510,7 +11648,7 @@ function renderRunoffBoard(trial) {
         if (judgeCount > 1) {
             headers.push('Runoff J2');
         }
-        headers.push('Total', 'Outcome', 'Result');
+        headers.push('Total', 'Outcome', 'Result', 'Signed sheets');
         headers.forEach((label) => {
             const th = document.createElement('th');
             th.textContent = label;
@@ -11566,10 +11704,13 @@ function renderRunoffBoard(trial) {
                 judge1.textContent = 'Write in';
                 judge2.textContent = 'Write in';
                 total.textContent = 'Write in';
-                tr.append(judge1, judge2, total);
+                tr.appendChild(judge1);
+                if (judgeCount > 1) tr.appendChild(judge2);
+                tr.appendChild(total);
                 status.textContent = 'Write in after tie';
                 status.className = 'muted-cell unresolved-placeholder-cell';
                 tr.appendChild(status);
+                tr.appendChild(textCell(''));
                 tr.appendChild(textCell(''));
                 tbody.appendChild(tr);
                 return;
@@ -11621,6 +11762,7 @@ function renderRunoffBoard(trial) {
             }
             tr.appendChild(status);
             tr.appendChild(textCell(row.result || ''));
+            tr.appendChild(runoffJudgeSheetCell(trial, item, row, judgeCount));
             tbody.appendChild(tr);
         });
         table.appendChild(tbody);
@@ -12935,6 +13077,12 @@ function buildTrialResultState(trial) {
             });
         });
 
+    for (const [key, outcomes] of Object.entries(trial.bobRunoffOutcomes || {})) {
+        if (!key.startsWith('bob:')) continue;
+        for (const [id, decision] of Object.entries(outcomes)) {
+            if (normalizedBobOutcome(decision).value === 'forfeit') setBobResult(id, 'FOR');
+        }
+    }
     automaticBobWinnerRows(trial).forEach((row) => {
         setBobResult(row.hound.entryId, 'BOB');
     });
@@ -12990,7 +13138,7 @@ function syncResolvedTiePlaceholders(trial) {
     trial.preliminaryDraw.groups.forEach((group) => {
         const labels = new Set();
         finalsRowsForGroup(group).forEach((row) => {
-            if (row.hound.tieBreakLabel && row.hound.placement === '1') {
+            if (row.hound.tieBreakLabel && (row.hound.placement === '1' || (row.hound.tieBreakOutcome && tiePlacementRange(row.hound.tieBreakLabel).start === 1))) {
                 labels.add(row.hound.tieBreakLabel);
             }
         });
@@ -13254,21 +13402,34 @@ function resolvedTieBreakGroups(group, activeKeys = new Set()) {
 function combinedTieBobRunoffItems(trial, groups, tieItems) {
     const byBreed = bobStakeCandidatesByBreed(groups, trial);
     const firstPlaceTiesByBreed = new Map();
-    tieItems.filter((item) => isFirstPlaceTie(item.tie)).forEach((item) => {
+    tieItems.filter((item) => unresolvedFirstPlaceTie(item.tie)).forEach((item) => {
         const breedKey = clean(item.group.breed || 'Unknown');
         firstPlaceTiesByBreed.set(breedKey, (firstPlaceTiesByBreed.get(breedKey) || 0) + 1);
     });
     return tieItems
-        .filter((item) => isFirstPlaceTie(item.tie)
+        .filter((item) => unresolvedFirstPlaceTie(item.tie)
             && !item.group.splitStake
+            && !trial.separateBobByBreed?.[clean(item.group.breed)]
             && firstPlaceTiesByBreed.get(clean(item.group.breed || 'Unknown')) === 1)
         .map((tieItem) => {
             const breed = tieItem.group.breed || 'Unknown';
             const stakeCandidates = byBreed.get(clean(breed)) || [];
-            const otherStakeWinners = stakeCandidates.filter((candidate) => candidate.group.id !== tieItem.group.id);
+            const bobKey = 'bob:' + clean(breed);
+            const outcomes = trial.bobRunoffOutcomes?.[bobKey] || {};
+            const posted = (trial.bobRunoffs || []).find(draw => draw.key === bobKey);
+            // Never turn a partially scored standalone run into a different competition.
+            if (tieItem.tie.rows.some(({hound}) => hound.tieBreakJudge1Score || hound.tieBreakJudge2Score || hound.tieBreakScore || hound.tieBreakOutcome)
+                || Object.values(outcomes).some(value => value?.judge1 || value?.judge2 || value?.score)
+                || posted?.courses?.some(course => course.hounds.some(h => h.bobScore || h.bobJudge1Score || h.bobJudge2Score
+                    || (h.bobOutcome && h.bobOutcome !== 'forfeit')))) return null;
+            const otherStakeWinners = stakeCandidates.filter((candidate) => {
+                const outcome = outcomes[candidate.hound.entryId];
+                return candidate.group.id !== tieItem.group.id && (outcome?.value ?? outcome) !== 'forfeit';
+            });
             const activeTieRows = tieItem.tie.rows.filter((row) => !row.hound.tieBreakOutcome);
             const totalHounds = activeTieRows.length + otherStakeWinners.length;
-            if (activeTieRows.length < 2 || otherStakeWinners.length < 1 || totalHounds > 3) {
+            if (activeTieRows.length < 2 || otherStakeWinners.length < 1 || totalHounds > 3
+                || otherStakeWinners.some(row => row.placeholder || outcomes[row.hound.entryId]?.value)) {
                 return null;
             }
             return {
@@ -13306,12 +13467,19 @@ function obsoleteCombinedTieBobRunoffs(trial, groups) {
     const firstPlaceTiesByBreed = new Map();
     groups.forEach((group) => {
         const breedKey = clean(group.breed || 'Unknown');
-        const count = tieBreakGroups(group).filter(isFirstPlaceTie).length;
+        const count = tieBreakGroups(group).filter(unresolvedFirstPlaceTie).length;
         firstPlaceTiesByBreed.set(breedKey, (firstPlaceTiesByBreed.get(breedKey) || 0) + count);
     });
     return (trial.bobRunoffs || []).filter((runoff) => (
         String(runoff.key || '').startsWith('combined:')
         && (firstPlaceTiesByBreed.get(clean(runoff.breed || 'Unknown')) || 0) > 1
+    ));
+}
+
+function unresolvedFirstPlaceTie(tie) {
+    return isFirstPlaceTie(tie) && (!tie.rows || (
+        !tie.rows.some(({hound}) => hound.placement === '1')
+        && tie.rows.filter(({hound}) => !hound.tieBreakOutcome).length >= 2
     ));
 }
 
@@ -13747,6 +13915,7 @@ function drawnRunoffForItem(trial, item) {
 
 function undrawnRunoffItems(trial) {
     return collectRunoffItems(trial).filter((item) => {
+        if (item.type === 'tie' && item.tie.rows.filter(row => !row.hound.tieBreakOutcome).length < 2) return false;
         const runoff = drawnRunoffForItem(trial, item);
         return !runoff || !Array.isArray(runoff.courses) || runoff.courses.length === 0;
     });
@@ -14318,9 +14487,9 @@ function createBobRunoffDraw(item, trial) {
             bobJudge2Score: item.type === 'bobTie' ? '' : row.hound.bobJudge2Score || '',
             bobScore: item.type === 'bobTie' ? '' : row.hound.bobScore || '',
             bobOutcome: item.type === 'bobTie' ? '' : row.hound.bobOutcome || '',
-            tieBreakJudge1Score: item.type === 'bobTie' ? '' : row.hound.tieBreakJudge1Score || '',
-            tieBreakJudge2Score: item.type === 'bobTie' ? '' : row.hound.tieBreakJudge2Score || '',
-            tieBreakScore: item.type === 'bobTie' ? '' : row.hound.tieBreakScore || '',
+            tieBreakJudge1Score: row.kind === 'tie' ? row.hound.tieBreakJudge1Score || '' : '',
+            tieBreakJudge2Score: row.kind === 'tie' ? row.hound.tieBreakJudge2Score || '' : '',
+            tieBreakScore: row.kind === 'tie' ? row.hound.tieBreakScore || '' : '',
             bobStake: row.group.stake,
         }));
     if (hounds.length < 2) {
@@ -14377,9 +14546,12 @@ async function confirmRunoffReplacement(trial, items) {
         showMessage(runoffMessage, 'Archived trials are read-only.', 'warning');
         return false;
     }
-    const existing = items.filter(item => runoffItemAlreadyDrawn(trial, item));
+    const existing = items.filter(item => runoffItemAlreadyDrawn(trial, item)
+        || (item.type === 'combinedTieBob' && item.tieItem && (
+            runoffItemAlreadyDrawn(trial, item.tieItem) || (trial.bobRunoffs || []).some(draw => draw.key === 'bob:' + clean(item.breed))
+        )));
     if (!existing.length) return true;
-    const fingerprint = value => JSON.stringify([value.id, value.entries, value.preliminaryDraw, value.bobRunoffs, value.runoffOrder, value.archivedAt]);
+    const fingerprint = value => JSON.stringify([value.id, value.entries, value.preliminaryDraw, value.bobRunoffs, value.bobRunoffOutcomes, value.runoffJudgeSheets, value.separateBobByBreed, value.runoffOrder, value.archivedAt]);
     const before = fingerprint(trial);
     const proceed = await showTrialConfirm({
         title: 'Replace Existing Runoff Draws?',
@@ -14419,6 +14591,7 @@ async function redrawAllRunoffs() {
         .map((item) => [item.id, createRunoffDrawFromRows(item.tie.rows, item.tie)])
         .filter(([, runoff]) => runoff));
     const bobDraws = bobItems.map((item) => createBobRunoffDraw(item, trial)).filter(Boolean);
+    retireCombinedSourceDraws(trial, bobDraws);
     const replaceBobKeys = new Set(bobItems.flatMap((item) => [
         item.id,
         item.type === 'combinedTieBob' ? `bob:${clean(item.breed)}` : '',
@@ -14453,6 +14626,14 @@ async function redrawAllRunoffs() {
     return true;
 }
 
+function retireCombinedSourceDraws(trial, draws) {
+    for (const draw of draws) {
+        if (!draw.tieGroupId || !draw.tieKey) continue;
+        const group = trial.preliminaryDraw.groups.find(g => g.id === draw.tieGroupId);
+        if (group) group.runoffs = (group.runoffs || []).filter(r => r.key !== draw.tieKey || runoffHasRecordedDecision(r));
+    }
+}
+
 async function drawRunoffsForBreed(breed) {
     const trial = readForm();
     const obsolete = obsoleteCombinedTieBobRunoffs(trial, ((trial.preliminaryDraw || {}).groups || []))
@@ -14465,6 +14646,8 @@ async function drawRunoffsForBreed(breed) {
         obsolete.map((runoff) => ({ id: runoff.key, type: 'combinedTieBob' })))) return -1;
     const allItems = collectRunoffItems(trial);
     const items = allItems.filter((item) => clean(normalizeBreedCode(item.breed || item.group?.breed || '')) === clean(normalizeBreedCode(breed)) && !runoffItemAlreadyDrawn(trial, item));
+    const combined = items.filter(item => item.type === 'combinedTieBob');
+    if (combined.length && !await confirmRunoffReplacement(trial, combined)) return -1;
     if (items.length === 0) {
         return 0;
     }
@@ -14475,6 +14658,7 @@ async function drawRunoffsForBreed(breed) {
         .map((item) => [item.id, createRunoffDrawFromRows(item.tie.rows, item.tie)])
         .filter(([, runoff]) => runoff));
     const bobDraws = bobItems.map((item) => createBobRunoffDraw(item, trial)).filter(Boolean);
+    retireCombinedSourceDraws(trial, bobDraws);
     const replaceBobKeys = new Set(bobItems.flatMap((item) => [
         item.id,
         item.type === 'combinedTieBob' ? `bob:${clean(item.breed)}` : '',
@@ -14562,6 +14746,7 @@ async function drawSingleRunoff(itemId) {
             item.id,
             item.type === 'combinedTieBob' ? `bob:${clean(item.breed)}` : '',
         ].filter(Boolean));
+        retireCombinedSourceDraws(trial, [runoff]);
         trial.bobRunoffs = [
             ...(trial.bobRunoffs || []).filter((existing) => !replaceKeys.has(existing.key)),
             runoff,
@@ -16272,17 +16457,48 @@ function signedJudgeSheetsForHound(hound, phase) {
     return Array.isArray((hound || {})[key]) ? (hound || {})[key] : [];
 }
 
-function signedJudgeSheetCell(group, hound, phase, judgeCount) {
+function runoffJudgeSheetCell(trial, item, row, judgeCount) {
+    if (!outcomeNeedsSignedJudgeSheets(row.outcome)) return textCell('-');
+    const draw = row.archived ? item.group.runoffHistory[row.historyIndex] : drawnRunoffForItem(trial, item);
+    const drawId = draw?.id || '';
+    const matches = record => record.itemId === item.id && record.entryId === row.entryId
+        && record.outcome === row.outcome && record.drawId === drawId;
+    const documents = (trial.runoffJudgeSheets || []).filter(matches);
+    const phase = item.type === 'tie' ? 'Tie runoff' : item.title;
+    return signedJudgeSheetCell(null, row, phase, judgeCount, {
+        documents, readOnly: Boolean(trial.archivedAt),
+        save(uploaded) {
+            const current = readForm();
+            const active = collectRunoffItems(current).find(i => i.id === item.id);
+            const currentRow = active && runoffDisplayRows(current, active).find(r =>
+                r.entryId === row.entryId && r.historyIndex === row.historyIndex);
+            const currentDraw = active && (row.archived ? active.group.runoffHistory[row.historyIndex] : drawnRunoffForItem(current, active));
+            if (current.archivedAt || current.id !== trial.id || currentRow?.outcome !== row.outcome
+                || (currentDraw?.id || '') !== drawId || current.runoffJudgeSheets.filter(matches).length !== documents.length) {
+                throw Error('The runoff changed. Check the current result before attaching the sheet.');
+            }
+            current.runoffJudgeSheets = [...current.runoffJudgeSheets, ...uploaded.map(document => ({
+                ...document, itemId: item.id, entryId: row.entryId, drawId, outcome: row.outcome,
+                tie: item.type === 'tie' || (item.type === 'combinedTieBob' && item.tie.rows.some(r => r.hound.entryId === row.entryId)),
+            }))];
+            upsertTrial(current);
+            render();
+        },
+    });
+}
+
+function signedJudgeSheetCell(group, hound, phase, judgeCount, runoff = null) {
     const td = document.createElement('td');
     td.className = 'signed-sheet-cell';
-    const outcome = phase === 'final' ? hound.finalOutcome : hound.prelimOutcome;
+    const outcome = runoff ? hound.outcome : phase === 'final' ? hound.finalOutcome : hound.prelimOutcome;
+    const message = runoff ? runoffMessage : document.getElementById('scoringMessage');
     if (!outcomeNeedsSignedJudgeSheets(outcome)) {
         td.textContent = '-';
         return td;
     }
 
     const expected = Math.max(1, Number(judgeCount || 1));
-    const documents = signedJudgeSheetsForHound(hound, phase);
+    const documents = runoff ? runoff.documents : signedJudgeSheetsForHound(hound, phase);
     const status = document.createElement('div');
     status.className = documents.length >= expected ? 'signed-sheet-status complete' : 'signed-sheet-status needed';
     status.textContent = `${documents.length}/${expected} signed`;
@@ -16298,6 +16514,7 @@ function signedJudgeSheetCell(group, hound, phase, judgeCount) {
     if (documents.length) {
         td.appendChild(links);
     }
+    if (runoff && (runoff.readOnly || documents.length >= expected)) return td;
 
     const input = document.createElement('input');
     input.type = 'file';
@@ -16311,18 +16528,19 @@ function signedJudgeSheetCell(group, hound, phase, judgeCount) {
             return;
         }
         if (documents.length + files.length > expected) {
-            showMessage(document.getElementById('scoringMessage'), `This result needs ${expected} signed judge sheet${expected === 1 ? '' : 's'}. Remove is not built yet, so do not attach extras.`, 'warning');
+            showMessage(message, `This result needs ${expected} signed judge sheet${expected === 1 ? '' : 's'}.`, 'warning');
             return;
         }
         try {
             const uploaded = [];
             for (const file of files) {
-                uploaded.push(await uploadEntryDocumentFile(file, `${phase === 'final' ? 'Final' : 'Prelim'} signed judge sheet`));
+                uploaded.push(await uploadEntryDocumentFile(file, `${runoff ? phase : phase === 'final' ? 'Final' : 'Prelim'} signed judge sheet`));
             }
-            applySignedJudgeSheets(group.id, hound.entryId, phase, [...documents, ...uploaded]);
-            showMessage(document.getElementById('scoringMessage'), `Attached ${uploaded.length} signed judge sheet${uploaded.length === 1 ? '' : 's'}.`, 'success');
+            if (runoff) runoff.save(uploaded);
+            else applySignedJudgeSheets(group.id, hound.entryId, phase, [...documents, ...uploaded]);
+            showMessage(message, `Attached ${uploaded.length} signed judge sheet${uploaded.length === 1 ? '' : 's'}.`, 'success');
         } catch (error) {
-            showMessage(document.getElementById('scoringMessage'), error.message || 'Could not attach the signed judge sheet.', 'error');
+            showMessage(message, error.message || 'Could not attach the signed judge sheet.', 'error');
         }
     });
     td.appendChild(input);
@@ -16925,6 +17143,7 @@ async function resetFinalPlacementsForGroup(groupId) {
                 || clean(row.hound.breed || row.hound.runGroupBreed) === breedKey
             )))
             .map((runoff) => runoff.key));
+        removedBobKeys.add('bob:' + breedKey);
         trial.bobRunoffs = (trial.bobRunoffs || []).filter((runoff) => !removedBobKeys.has(runoff.key));
         trial.bobRunoffOutcomes = Object.fromEntries(Object.entries(trial.bobRunoffOutcomes || {})
             .filter(([key]) => !removedBobKeys.has(key)));
@@ -17220,12 +17439,16 @@ function isPlaceholderForTie(hound, group, tieLabel) {
 }
 
 function resolvedTieWinnerForPlaceholder(group, placeholder, tieLabel) {
-    const combinedScore = String((placeholder || {}).tieBreakCombinedScore || '');
-    return finalsRowsForGroup(group)
-        .map((row) => row.hound)
+    const finalists = finalsRowsForGroup(group).map(row => row.hound);
+    // A walkover winner has no runoff score or label. The forfeiting hound
+    // still identifies the original tied score for this stake.
+    const tied = finalists.find(h => h.tieBreakLabel === tieLabel && h.tieBreakOutcome);
+    const combinedScore = String(placeholder?.tieBreakCombinedScore || tied?.tieBreakCombinedScore || tied?.combinedScore || '');
+    return finalists
         .find((hound) => (
             hound.placement === '1'
-            && (hound.tieBreakLabel === tieLabel || (combinedScore && clean(hound.combinedScore) === clean(combinedScore)))
+            && (hound.tieBreakLabel === tieLabel || (combinedScore && String(hound.combinedScore) === combinedScore
+                && (!group.mixedStake || clean(hound.stake) === clean(placeholder?.bobStake || tied?.stake))))
         )) || null;
 }
 
@@ -17234,7 +17457,7 @@ function bobHoundFromTieWinner(winner, placeholder, group) {
         ...winner,
         bobStake: group.stake,
         bobSourceGroupId: group.id,
-        bobSourceTieLabel: winner.tieBreakLabel || placeholder.bobSourceTieLabel || '',
+        bobSourceTieLabel: winner.tieBreakLabel || placeholder.bobSourceTieLabel || placeholder.tieBreakLabel || '',
         runoffRole: 'bob',
         isPlaceholder: false,
         tieBreakLabel: 'BOB',
@@ -17657,6 +17880,7 @@ function updatePostPrelimOutcome(groupId, entryId, outcome) {
         const removedBobKeys = new Set((trial.bobRunoffs || [])
             .filter((runoff) => clean(runoff.breed) === breedKey || runoffRows(runoff).some((row) => clean(row.hound.breed || row.hound.runGroupBreed) === breedKey))
             .map((runoff) => runoff.key));
+        removedBobKeys.add('bob:' + breedKey);
         trial.bobRunoffs = (trial.bobRunoffs || []).filter((runoff) => !removedBobKeys.has(runoff.key));
         trial.bobRunoffOutcomes = Object.fromEntries(Object.entries(trial.bobRunoffOutcomes || {})
             .filter(([key]) => !removedBobKeys.has(key)));
@@ -23653,8 +23877,8 @@ async function uploadEntryDocumentFile(file, source) {
 }
 
 function buildImportedTrialEntry(hound, imported, id = crypto.randomUUID()) {
-    const lciParts = normalizeImportedLciParts(imported.breed, imported.className);
-    const entryBreed = lciParts ? lciParts.breed : hound.breed;
+    const lciParts = reviewedImportLciParts(imported.breed, imported.className);
+    const entryBreed = lciParts ? lciParts.breed : normalizeImportedBreed(imported.breed || hound.breed);
     const entryClass = lciParts ? lciParts.className : (imported.className || 'Open');
     const entryDates = imported.entryDates && imported.entryDates.length
         ? imported.entryDates
@@ -23990,7 +24214,7 @@ function renderJotformImportPreview() {
                 const problem = importStakeProblem(item, trial);
                 if (problem) {
                     row.classList.add('import-row-review');
-                    notes.push(problem);
+                    if (!notes.includes(problem)) notes.unshift(problem);
                 }
             });
         }
@@ -24019,6 +24243,16 @@ function renderJotformImportPreview() {
         appendImportPreviewEditor(row, index, 'callName', item.callName || '', 'Call name');
         appendImportPreviewEditor(row, index, 'registeredName', item.registeredName || '', 'Registered name');
         appendImportPreviewEditor(row, index, 'breed', item.breed || '', 'Breed');
+        const breedError = notes.find(note => note.startsWith('Import error.'));
+        if (breedError) {
+            const field = row.lastElementChild.querySelector('input');
+            field.setAttribute('aria-invalid', 'true');
+            field.title = breedError;
+            const error = document.createElement('div');
+            error.className = 'import-breed-error';
+            error.textContent = breedError;
+            row.lastElementChild.appendChild(error);
+        }
         appendImportPreviewEditor(row, index, 'trialDates', item.trialDates || '', 'Trial date(s)');
         appendImportPreviewEditor(row, index, 'registrationNumber', item.registrationNumber || '', 'Registration number');
         appendImportPreviewEditor(row, index, 'className', item.className || '', 'Stake/class');
@@ -24124,7 +24358,7 @@ function appendImportPreviewEditor(row, index, key, value, label) {
     input.addEventListener('change', () => {
         const item = stagedJotformEntries[index];
         if (key === 'breed' || key === 'className') {
-            const lciParts = normalizeImportedLciParts(item.breed, item.className);
+            const lciParts = reviewedImportLciParts(item.breed, item.className);
             if (lciParts) {
                 item.breed = lciParts.breed;
                 item.className = lciParts.className;
@@ -24538,7 +24772,7 @@ function normalizeMappedImportRow(row) {
     const sourceFileIndexes = Array.isArray(row.__sourceFileIndexes) ? row.__sourceFileIndexes : [];
     const rawBreed = pick('breed');
     const rawClassName = pick('className');
-    const lciParts = normalizeImportedLciParts(rawBreed, rawClassName);
+    const lciParts = reviewedImportLciParts(rawBreed, rawClassName);
     const registration = splitImportedRegistration(pick('registrationNumber'), pick('registry'), pick('registrationType'));
     const normalizedTrialDates = normalizeImportedTrialDatesWithSubmission(pick('trialDates'), pick('submissionDate'));
     const needsLciRegistration = parseImportedLciRegistrationRequest(
@@ -24664,7 +24898,7 @@ function hydrateImportedEntryFromHound(item, hound, matchType) {
             houndMatchReviewed: Boolean(item.houndMatchReviewed),
         };
     }
-    const lciParts = normalizeImportedLciParts(item.breed, item.className);
+    const lciParts = reviewedImportLciParts(item.breed, item.className);
     return {
         ...item,
         breed: lciParts ? lciParts.breed : (item.breed || hound.breed || ''),
@@ -25050,7 +25284,7 @@ function normalizeJotformPairs(pairs, raw) {
         : (value(/trial\s*date/i, /entry\s*date/i) || jotformEventDatesFromHeading(raw));
     const rawBreed = value(/^breed$/i, /hound\s*breed/i, /dog\s*breed/i);
     const rawClassName = value(/sighthound\s*stakes/i, /lci\s*stakes/i, /stake/i, /^class$/i, /stake\s*\/\s*class/i);
-    const lciParts = normalizeImportedLciParts(rawBreed, rawClassName);
+    const lciParts = reviewedImportLciParts(rawBreed, rawClassName);
 
     const callName = cleanImportedEntryField(value(/call\s*name/i, /dog\s*name/i, /hound\s*name/i));
     const registeredName = cleanImportedRegisteredName(value(/registered\s*name/i, /registration\s*name/i, /full\s*name\s*of\s*dog/i), callName);
@@ -25461,9 +25695,23 @@ function normalizeBreedCode(value) {
     });
     return found ? found[0] : (aliases[key] || String(value || '').trim());
 }
+function reviewedImportLciParts(breed, stake) {
+    // A partial code cannot establish the division, even with a matching master hound.
+    if (/^(?:LCI)?(?:SH|SM)(?:OPEN|VETERAN|EXCELLENT)?$/.test(clean(breed)) ||
+        /^(?:LCI)?(?:SH|SM)(?:OPEN|VETERAN|EXCELLENT)?$/.test(clean(stake))) return null;
+    const parts = normalizeImportedLciParts(breed, stake);
+    if (!parts) return null;
+    // Preserve an incompatible supplied stake for review instead of defaulting to Open.
+    const supplied = clean(stake);
+    if (supplied && !lciStakes.some(name => clean(name) === supplied) &&
+        !supplied.startsWith('LCI') && !['EXC', 'VET'].includes(supplied)) {
+        return {...parts, className: String(stake).trim()};
+    }
+    return parts;
+}
+
 function normalizeImportedBreed(value) {
-    const cleaned = clean(value);
-    const lci = normalizeImportedLciParts(value, '');
+    const lci = reviewedImportLciParts(value, '');
     if (lci) {
         return lci.breed;
     }
@@ -25489,7 +25737,7 @@ function normalizeImportedClass(value) {
     if (aliases[cleaned]) {
         return aliases[cleaned];
     }
-    const lci = normalizeImportedLciParts('', value);
+    const lci = reviewedImportLciParts('', value);
     if (lci) {
         return lci.className;
     }
@@ -25508,11 +25756,11 @@ function normalizeImportedLciParts(breedValue, classValue) {
         return null;
     }
     let breed = knownLciBreed || '';
-    if (cleaned.includes('SMALL') || cleaned.includes('SM')) {
+    if (cleaned.includes('SMALL')) {
         breed = 'LCI Small';
     } else if (cleaned.includes('LARGE') || cleaned.includes('LG')) {
         breed = 'LCI Large';
-    } else if (cleaned.includes('SIGHTHOUNDMIX') || cleaned.includes('SHMIX') || cleaned.includes('SH')) {
+    } else if (cleaned.includes('SIGHTHOUNDMIX') || cleaned.includes('SHMIX')) {
         breed = 'LCI Sighthound Mix';
     }
     let className = '';
@@ -25791,10 +26039,17 @@ function importStakeProblem(item, trial) {
     const profile = rulesForTrial(trial);
     const stake = clean(item.className);
     const isAkcTest = profile.association === 'AKC' && ['JC', 'QC'].includes(stake);
-    const isLci = profile.lciAllowed && isLciEntryData(item.breed, item.className);
-    const allowed = isAkcTest
-        || profile.regularStakes.some((name) => clean(name) === stake)
-        || (isLci && [...lciStakes, ...lciClassOptions].some((name) => clean(name) === stake));
+    const breed = clean(item.breed);
+    const division = lciDivisions.find(name => clean(name) === breed);
+    if (breed.startsWith('LCI') && !division) {
+        return 'Import error. Choose LCI Small, LCI Large or LCI Sighthound Mix in the Breed field.';
+    }
+    if (!division && !profile.eligibleBreedCodes.includes(breed)) {
+        return 'Import error. "' + item.breed + '" is not a valid ' + profile.association + ' breed. Correct the Breed field.';
+    }
+    const allowed = division
+        ? profile.lciAllowed && lciStakes.some(name => [clean(name), breed + clean(name)].includes(stake))
+        : isAkcTest || profile.regularStakes.some(name => clean(name) === stake);
     return allowed ? '' : `${item.className || 'Missing stake'} is not a stake in ${trial.trialName || 'this trial'} (${profile.association}).`;
 }
 
@@ -25864,7 +26119,7 @@ async function importStagedJotformEntries() {
         const details = invalidStakes.slice(0, 5)
             .map(({ item, problem }) => `${item.callName || item.registeredName || 'Unknown hound'}: ${problem}`)
             .join(' ');
-        showMessage(entryImportMessageElement(), `Import stopped. Correct the stake/class in the preview for ${invalidStakes.length} entry destination${invalidStakes.length === 1 ? '' : 's'}. ${details}`, 'warning');
+        showMessage(entryImportMessageElement(), `Import stopped. Correct the breed or stake/class in the preview for ${invalidStakes.length} entry destination${invalidStakes.length === 1 ? '' : 's'}. ${details}`, 'warning');
         return;
     }
 
@@ -27817,6 +28072,432 @@ document.getElementById('entryOwnerSeparationGroup').addEventListener('input', (
 document.getElementById('houndDatabaseSearch').addEventListener('input', render);
 document.getElementById('reviewRepeatedFirstTimeButton')?.addEventListener('click', reviewRepeatedFirstTimeImports);
 document.getElementById('saveEntryGridButton')?.addEventListener('click', saveEntryGridChanges);
+function refundOwnerGroups(trial, day) {
+    const groups = new Map();
+    const entries = quickCountTrialDays(trial).length > 1 ? quickCountEntriesForDay(trial, day) : trial.entries || [];
+    for (const entry of [...entries, ...(trial.akcTests || [])]) {
+        const owner = String(entry.owner || entry.handler || 'Unknown owner').trim();
+        const email = String(entry.ownerEmail || '').trim();
+        const key = JSON.stringify([owner.toLowerCase(), email.toLowerCase()]);
+        if (!groups.has(key)) groups.set(key, { owner, email, dogs: [] });
+        groups.get(key).dogs.push({
+            id: entry.id,
+            name: entry.callName || entry.registeredName || entry.registrationNumber || 'Unnamed hound',
+            stake: entry.testType || entry.className || '',
+            payment: entry.paid ? 'Paid' : 'Payment unconfirmed',
+        });
+    }
+    return [...groups.values()].sort((a, b) => a.owner.localeCompare(b.owner));
+}
+
+function refundConflict(records, record) {
+    if (record.status === 'void') return false;
+    return records.some(r => r.id !== record.id && r.status !== 'void' && r.trialId === record.trialId
+        && r.day === record.day && r.dogs.some(d => record.dogs.some(dog => dog.id === d.id)));
+}
+
+function filteredRefunds(records, status, from, through, search) {
+    const query = search.trim().toLowerCase();
+    return records.filter(r => (status === 'all' || r.status === status)
+        && (!from || r.day >= from) && (!through || r.day <= through)
+        && [r.owner, r.email, r.trialName, r.day, r.notes, ...r.dogs.map(d => d.name)]
+            .some(value => String(value || '').toLowerCase().includes(query)))
+        .sort((a,b) => a.owner.localeCompare(b.owner) || a.day.localeCompare(b.day));
+}
+
+function setupRefunds() {
+    const el = id => document.getElementById(id);
+    const dialog = el('refundDialog');
+    const list = el('refundList'), editor = el('refundEditor'), day = el('refundDay');
+    const find = el('refundFind'), dogs = el('refundDogs');
+    const amount = el('refundAmount'), status = el('refundStatus'), notice = el('refundNotice');
+    const filter = el('refundFilter'), from = el('refundFrom'), through = el('refundThrough'), search = el('refundSearch');
+    const labels = { pending: 'Refund due', paid: 'Refunded', none: 'No refund', void: 'Voided' };
+    const dayLabel = date => date ? trialDayLabel(date) + ', ' + date.slice(0, 4) : 'Undated';
+    let editing, dates, owners, perEntry = false;
+    function renderReport() {
+        const rows = filteredRefunds(refundRecords, filter.value, from.value, through.value, search.value);
+        const total = state => currency(rows.reduce((sum, r) => sum + (r.status === state ? r.cents || 0 : 0), 0) / 100);
+        const unknown = rows.filter(r => r.status === 'pending' && r.cents == null).length;
+        el('refundTotals').textContent = from.value && through.value && from.value > through.value
+            ? 'Choose an end date on or after the start date.'
+            : rows.length + ' records · Due ' + total('pending') + (unknown ? ' plus ' + unknown + ' awaiting amounts' : '') + ' · Refunded ' + total('paid');
+        const body = el('refundRows');
+        body.replaceChildren();
+        for (const r of rows) {
+            const tr = body.insertRow();
+            tr.insertCell().textContent = [r.owner, r.email].filter(Boolean).join('\n');
+            tr.insertCell().textContent = dayLabel(r.day) + '\n' + r.trialName;
+            tr.insertCell().textContent = r.dogs.map(d => d.name + ' ' + d.stake).join('\n');
+            tr.insertCell().textContent = labels[r.status] + (r.paidAt ? '\n' + new Date(r.paidAt).toLocaleDateString() : '');
+            tr.insertCell().textContent = r.cents != null ? currency(r.cents / 100) : r.status === 'pending' ? 'Pending amount' : '—';
+            tr.insertCell().textContent = r.notes;
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'secondary small';
+            edit.textContent = r.status === 'pending' ? 'Update refund' : 'Edit';
+            edit.onclick = () => openEditor(r);
+            tr.insertCell().append(edit);
+        }
+        el('printRefunds').disabled = !rows.length;
+        if (!rows.length) {
+            const cell = body.insertRow().insertCell();
+            cell.colSpan = 7;
+            cell.textContent = 'No matching records. Use Record cancellation to add one.';
+        }
+    }
+    function showList() {
+        editor.hidden = true;
+        list.hidden = false;
+        renderReport();
+    }
+    function selectedOwners() {
+        return owners.map(({group, inputs}) => ({
+            owner: group.owner, email: group.email, dogs: group.dogs.filter((_, i) => inputs[i].checked),
+        })).filter(group => group.dogs.length);
+    }
+    function updateSelection() {
+        let hidden = 0, skipped = 0;
+        for (const {container, toggle, inputs} of owners) {
+            const eligible = inputs.filter(input => editing || !input.disabled);
+            const count = eligible.filter(input => input.checked).length;
+            toggle.checked = count > 0 && count === eligible.length;
+            toggle.indeterminate = count > 0 && count < eligible.length;
+            skipped += inputs.length - eligible.length;
+            if (container.hidden) hidden += count;
+        }
+        const selected = selectedOwners();
+        const entries = selected.flatMap(group => group.dogs);
+        if (perEntry !== (selected.length > 1)) {
+            perEntry = selected.length > 1;
+            if (amount.value) {
+                amount.value = '';
+                notice.textContent = 'The amount basis changed. Enter the new amount or leave it pending.';
+            }
+        }
+        el('refundAmountLabel').textContent = perEntry ? 'Refund per entry ($)' : 'Total for selected entries ($)';
+        const total = Math.round(Number(amount.value) * 100) * (perEntry ? entries.length : 1);
+        const unconfirmed = entries.filter(dog => dog.payment !== 'Paid').length;
+        el('refundPreview').textContent = [
+            dayLabel(dates[day.value]?.day), selected.length + ' owner records', entries.length + ' entries selected',
+            hidden && hidden + ' selected outside search',
+            skipped && skipped + ' already recorded and excluded',
+            unconfirmed && unconfirmed + ' with payment unconfirmed',
+            !amount.disabled && (amount.value ? 'Total ' + currency(total / 100) : 'Amounts pending'),
+        ].filter(Boolean).join(' · ');
+        el('saveRefunds').disabled = !entries.length;
+        el('saveRefunds').textContent = perEntry ? 'Save ' + selected.length + ' records' : 'Save record';
+    }
+    function filterOwners() {
+        const query = find.value.trim().toLowerCase();
+        for (const {container, group} of owners) {
+            container.hidden = ![group.owner, group.email, ...group.dogs.map(d => d.name)].some(v => v.toLowerCase().includes(query));
+        }
+        dogs.scrollTop = 0;
+        el('refundEmpty').hidden = owners.some(item => !item.container.hidden);
+        updateSelection();
+    }
+    function showOwners() {
+        dogs.replaceChildren();
+        const choice = dates[day.value];
+        const groups = editing ? [editing] : choice ? refundOwnerGroups(choice.trial, choice.day) : [];
+        owners = groups.map(group => {
+            const container = document.createElement('div');
+            container.className = 'refund-group';
+            const checkbox = text => {
+                const label = document.createElement('label');
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                label.append(input, document.createTextNode(text));
+                container.append(label);
+                return input;
+            };
+            const toggle = checkbox([group.owner, group.email].filter(Boolean).join(' · '));
+            const inputs = group.dogs.map(dog => {
+                const taken = refundConflict(refundRecords, {trialId: choice.trialId, day: choice.day, id: editing?.id, dogs: [dog]});
+                const input = checkbox([dog.name, dog.stake, taken && !editing ? 'Already recorded' : dog.payment].filter(Boolean).join(' · '));
+                input.checked = Boolean(editing);
+                input.disabled = Boolean(editing) || taken;
+                input.onchange = updateSelection;
+                return input;
+            });
+            toggle.disabled = inputs.every(input => input.disabled);
+            toggle.onchange = () => {
+                for (const input of inputs) if (!input.disabled) input.checked = toggle.checked;
+                updateSelection();
+            };
+            dogs.append(container);
+            return {container, group, toggle, inputs};
+        });
+        const empty = document.createElement('p');
+        empty.id = 'refundEmpty';
+        empty.textContent = 'No matching entries for this day.';
+        dogs.append(empty);
+        filterOwners();
+    }
+    function showStatus() {
+        amount.disabled = ['none', 'void'].includes(status.value);
+        amount.required = status.value === 'paid';
+    }
+    function openEditor(record) {
+        editing = record;
+        el('refundSaved').textContent = '';
+        list.hidden = true;
+        editor.hidden = false;
+        editor.reset();
+        notice.textContent = '';
+        dates = record ? [record] : catalogReportTrialsInDateOrder().flatMap(trial =>
+            quickCountTrialDays(trial).map(date => ({ trial, trialId: trial.id, trialName: trial.trialName, day: date })));
+        day.replaceChildren(...dates.map((choice,i) => new Option(dayLabel(choice.day) + ' — ' + choice.trialName
+            + (choice.trial?.archivedAt ? ' (archived)' : ''), i)));
+        day.selectedIndex = Math.max(0, dates.findIndex(choice => choice.trialId === selectedTrialId));
+        day.disabled = Boolean(record);
+        el('refundSelectionTools').hidden = Boolean(record);
+        perEntry = false;
+        status.querySelector('[value="void"]').disabled = !record;
+        status.value = record?.status || 'pending';
+        amount.value = record?.cents != null ? (record.cents / 100).toFixed(2) : '';
+        el('refundNotes').value = record?.notes || '';
+        showStatus();
+        showOwners();
+        if (record) notice.textContent = 'To correct the day, owner or hounds, void this record and create a new one.';
+        (record ? status : find).focus();
+    }
+    editor.onsubmit = event => {
+        event.preventDefault();
+        const choice = dates[day.value], selected = selectedOwners();
+        if (!choice) return;
+        if (!selected.length) { notice.textContent = 'Select at least one entry without an existing cancellation.'; return; }
+        if (editing ? !refundRecords.includes(editing) : !trials.includes(choice.trial)) {
+            notice.textContent = 'Data changed. Reopen the record before saving.';
+            return;
+        }
+        const now = new Date().toISOString();
+        const records = selected.map(group => ({
+            id: editing?.id || crypto.randomUUID(), trialId: choice.trialId, day: choice.day, trialName: choice.trialName,
+            owner: group.owner, email: group.email, dogs: group.dogs, status: status.value,
+            cents: status.value === 'none' || !amount.value ? null : Math.round(Number(amount.value) * 100) * (perEntry ? group.dogs.length : 1),
+            notes: el('refundNotes').value.trim(), createdAt: editing?.createdAt || now, updatedAt: now,
+            paidAt: status.value === 'paid' ? editing?.paidAt || now : '',
+        }));
+        if (records.some(record => refundConflict(refundRecords, record))) { notice.textContent = 'An entry already has a cancellation for this day.'; return; }
+        const [record] = records;
+        const next = editing ? refundRecords.map(r => r === editing ? record : r) : [...refundRecords, ...records];
+        try {
+            saveBrowserCacheValue(refundStorageKey, next);
+            refundRecords = next;
+            queueBrowserSafetyBackup();
+            queueSQLiteSave();
+        } catch (error) {
+            notice.textContent = error.message;
+            return;
+        }
+        if (!editing && filteredRefunds(records, filter.value, from.value, through.value, search.value).length !== records.length) {
+            filter.value = record.status;
+            from.value = through.value = search.value = '';
+        }
+        el('refundSaved').textContent = labels[record.status] + ' · ' + (perEntry ? records.length + ' owner records' : record.owner)
+            + ' · ' + records.flatMap(r => r.dogs).length + ' entries · ' + dayLabel(record.day)
+            + (record.cents != null ? ' · ' + currency(records.reduce((sum,r) => sum + r.cents, 0) / 100) : '');
+        showList();
+    };
+    el('openRefunds').onclick = () => {
+        el('refundSaved').textContent = '';
+        filter.value = 'pending';
+        from.value = through.value = search.value = '';
+        showList();
+        dialog.showModal();
+    };
+    el('closeRefunds').onclick = () => dialog.close();
+    el('newRefund').onclick = () => openEditor(null);
+    el('cancelRefund').onclick = showList;
+    filter.onchange = from.onchange = through.onchange = search.oninput = renderReport;
+    day.onchange = () => {
+        find.value = amount.value = el('refundNotes').value = notice.textContent = '';
+        status.value = 'pending';
+        showStatus();
+        showOwners();
+    };
+    find.oninput = filterOwners;
+    find.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
+    el('refundAll').onclick = el('refundClear').onclick = event => {
+        find.value = '';
+        for (const {inputs} of owners) {
+            for (const input of inputs) if (!input.disabled) input.checked = event.currentTarget.id === 'refundAll';
+        }
+        filterOwners();
+    };
+    status.onchange = () => { showStatus(); updateSelection(); };
+    amount.oninput = () => { notice.textContent = ''; updateSelection(); };
+    el('printRefunds').onclick = () => {
+        const report = window.open('', '_blank');
+        if (!report) { el('refundTotals').textContent = 'Allow pop-ups to print this list.'; return; }
+        const summary = [filter.selectedOptions[0].text, from.value, through.value, search.value].filter(Boolean).join(' · ');
+        report.document.write('<!doctype html><title>Cancellations and Refunds</title><style>@page{size:landscape}body{font:10pt Arial}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{white-space:pre-line;border:1px solid #aaa;text-align:left;padding:5px;overflow-wrap:anywhere}tr{break-inside:avoid}th:last-child,td:last-child{display:none}</style><h1>Cancellations &amp; Refunds</h1><p>'
+            + escapeQuickCountHtml(summary) + '</p>' + el('refundReport').outerHTML);
+        report.document.close();
+        report.focus();
+        setTimeout(() => report.print(), 250);
+    };
+}
+
+setupRefunds();
+
+function trialContactPhone(value) {
+    const original = String(value || '').trim();
+    const compact = original.replace(/[\s().\u2010-\u2014-]/g, '');
+    const local = compact.match(/^(?:\+?1)?([2-9]\d{2})([2-9]\d{2})(\d{4})$/);
+    if (local) {
+        const [, area, exchange, line] = local;
+        return { display: '(' + area + ') ' + exchange + '-' + line, number: '+1' + area + exchange + line };
+    }
+    // Only accept other country codes when explicitly supplied.
+    if (/^\+[2-9]\d{6,14}$/.test(compact)) return { display: compact, number: compact };
+    return { display: original, number: '' };
+}
+
+function trialContactList(trial, includeJudges, judges = masterJudges, hounds = masterHounds) {
+    const groups = new Map(), emails = new Set(), phones = new Set(), phonesByEmail = new Map();
+    const text = value => String(value || '').trim();
+    const tests = trial.akcTests || [];
+    const entries = trial.entries || [];
+    function add(name, role, email, phone, isJudge = false) {
+        email = text(email).toLowerCase();
+        const { display, number } = trialContactPhone(phone);
+        phone = display;
+        const validEmail = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email);
+        const validPhone = Boolean(number);
+        if (validEmail) emails.add(email);
+        if (validPhone) phones.add(number);
+        if (validEmail && validPhone) {
+            if (!phonesByEmail.has(email)) phonesByEmail.set(email, new Set());
+            phonesByEmail.get(email).add(number);
+        }
+        const key = JSON.stringify([isJudge, name.toLowerCase(), email, number || phone]);
+        if (!groups.has(key)) groups.set(key, { name, roles: new Set(), email, phone, validEmail, validPhone });
+        groups.get(key).roles.add(role);
+    }
+    for (const entry of [...entries, ...tests]) {
+        let raw;
+        try { raw = JSON.parse(entry.jotformRaw || '{}'); } catch { /* Older imports may lack form data. */ }
+        const linked = entry.houndId && hounds.find(h => h.id === entry.houndId);
+        const owner = text(entry.owner);
+        const sameOwner = linked && (!owner || owner.toLowerCase() === text(linked.owner).toLowerCase());
+        const hound = sameOwner ? linked : {};
+        const dog = entry.callName || entry.registeredName || entry.registrationNumber || 'Unnamed hound';
+        add(owner || text(hound.owner) || text(entry.handler) || 'Unknown contact',
+            entry.testType ? dog + ' (' + entry.testType + ')' : dog,
+            text(entry.ownerEmail) || text(raw?.Email) || hound.ownerEmail,
+            text(entry.ownerPhone) || text(raw?.['Phone Number']) || hound.ownerPhone);
+    }
+    if (includeJudges) {
+        const names = [...(trial.runPlan || []).flatMap(row => [row.judge1, row.judge2]), ...tests.map(t => t.judgeName)];
+        for (const name of new Set(names.map(text).filter(Boolean))) {
+            const matches = person => normalizeJudgeDirectoryName(person.name) === normalizeJudgeDirectoryName(name);
+            const local = (trial.judges || []).find(matches) || {};
+            const candidates = judges.filter(matches);
+            const judge = (local.judgeId && judges.find(j => j.id === local.judgeId))
+                || (candidates.length === 1 && candidates[0]) || {};
+            add(name, 'Judge', local.email || judge.email, local.phone || judge.phone, true);
+        }
+    }
+    const rows = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+    rows.forEach(row => { row.verify = phonesByEmail.get(row.email)?.size > 1; });
+    return { rows, emails: [...emails], phones: [...phones], count: entries.length + tests.length };
+}
+
+function setupTrialContacts() {
+    const dialog = document.getElementById('trialContacts');
+    const day = document.getElementById('contactDay');
+    const judges = document.getElementById('contactJudges');
+    const status = document.getElementById('contactStatus');
+    const fallback = document.getElementById('contactFallback');
+    const body = document.getElementById('contactRows');
+    const emailButton = document.getElementById('copyContactEmails');
+    const phoneButton = document.getElementById('copyContactPhones');
+    let list;
+    function renderContacts() {
+        const trial = trials.find(t => t.id === day.value);
+        list = trialContactList(trial, judges.checked);
+        status.textContent = '';
+        fallback.hidden = true;
+        fallback.value = '';
+        emailButton.disabled = !list.emails.length;
+        phoneButton.disabled = !list.phones.length;
+        document.getElementById('contactTotals').textContent =
+            list.count + ' entries · ' + list.emails.length + ' unique emails · ' + list.phones.length + ' unique phone numbers';
+        const missing = list.rows.filter(row => !row.validPhone && !row.validEmail).length;
+        document.getElementById('contactWarnings').textContent = [
+            missing ? 'No usable email or phone for ' + missing + ' contact(s).' : '',
+            list.rows.some(row => row.verify) ? 'Verify numbers marked below. The same email has different phone numbers.' : '',
+            list.rows.some(row => (!row.validEmail && row.email) || (!row.validPhone && row.phone)) ? 'Invalid values are excluded from copying.' : ''
+        ].filter(Boolean).join(' ');
+        body.replaceChildren();
+        for (const row of list.rows) {
+            const tr = body.insertRow();
+            tr.insertCell().textContent = row.name;
+            tr.insertCell().textContent = [...row.roles].join(', ');
+            const email = tr.insertCell(), phone = tr.insertCell();
+            email.textContent = row.email || 'Missing';
+            phone.textContent = (row.phone || 'Missing') + (row.phone && !row.validPhone ? ' (excluded)' : row.verify ? ' (verify)' : '');
+            if (!row.validEmail) email.className = 'contact-review';
+            if (!row.validPhone || row.verify) phone.className = 'contact-review';
+        }
+        body.closest('.table-wrap').scrollTop = 0;
+    }
+    document.getElementById('openContacts').addEventListener('click', () => {
+        const available = trials.filter(t => !t.archivedAt).sort(compareTrialsByDateThenName);
+        if (!available.length) return showMessage(entryMessage, 'No unarchived trials available.', 'warning');
+        day.replaceChildren(...available.map(t => {
+            const date = parseTrialDate(t.startsOn);
+            return new Option((date ? trialDayLabel(t.startsOn) + ', ' + date.getFullYear() : 'Undated') + ' — ' + t.trialName, t.id);
+        }));
+        if (available.some(t => t.id === selectedTrialId)) day.value = selectedTrialId;
+        judges.checked = false;
+        renderContacts();
+        dialog.showModal();
+    });
+    document.getElementById('closeContacts').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+        body.replaceChildren();
+        fallback.value = '';
+        list = null;
+    });
+    day.addEventListener('change', renderContacts);
+    judges.addEventListener('change', renderContacts);
+    async function copy(values, label) {
+        const current = list;
+        const value = values.join(', ');
+        fallback.hidden = true;
+        try {
+            await navigator.clipboard.writeText(value);
+            if (current === list) status.textContent = 'Copied ' + values.length + ' ' + label + '.';
+        } catch {
+            if (current !== list) return;
+            status.textContent = 'Press Ctrl+C or Command+C to copy the selected ' + label + '.';
+            fallback.hidden = false;
+            fallback.value = value;
+            fallback.focus();
+            fallback.select();
+        }
+    }
+    emailButton.addEventListener('click', () => copy(list.emails, 'email addresses for BCC'));
+    phoneButton.addEventListener('click', () => copy(list.phones, 'phone numbers'));
+    document.getElementById('printContacts').addEventListener('click', () => {
+        const report = window.open('', '_blank');
+        if (!report) {
+            status.textContent = 'Allow pop-ups for HALO and try printing again.';
+            return;
+        }
+        report.document.write('<!doctype html><title>Trial Contact List</title><style>body{font:10pt Arial}h1{font-size:14pt}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border:1px solid #aaa;text-align:left;padding:4px;overflow-wrap:anywhere}tr{break-inside:avoid}.contact-review{font-weight:bold}</style><h1>'
+            + escapeQuickCountHtml(day.selectedOptions[0].text) + '</h1>' + document.getElementById('contactReport').outerHTML);
+        report.document.close();
+        report.focus();
+        setTimeout(() => report.print(), 250);
+    });
+}
+
+setupTrialContacts();
 document.getElementById('printEntryGridQuickCountButton')?.addEventListener('click', printEntryGridQuickCount);
 document.getElementById('addEntryButton').addEventListener('click', async (event) => {
     const button = event.currentTarget;

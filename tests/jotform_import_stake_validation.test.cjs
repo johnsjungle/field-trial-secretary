@@ -8,13 +8,14 @@ const end = source.indexOf('async function importStagedJotformEntries(', start);
 assert.ok(start >= 0 && end > start);
 
 const profiles = {
-    AKC: { association: 'AKC', regularStakes: ['Open', 'Specials', 'Veteran', 'Singles'], lciAllowed: false },
-    ASFA: { association: 'ASFA', regularStakes: ['Open', 'Field Champion', 'Veteran', 'Provisional', 'Singles'], lciAllowed: true },
+    AKC: { association: 'AKC', eligibleBreedCodes: ['WH'], regularStakes: ['Open', 'Specials', 'Veteran', 'Singles'], lciAllowed: false },
+    ASFA: { association: 'ASFA', eligibleBreedCodes: ['WH'], regularStakes: ['Open', 'Field Champion', 'Veteran', 'Provisional', 'Singles'], lciAllowed: true },
 };
 const context = vm.createContext({
     clean: (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]+/g, ''),
     rulesForTrial: (trial) => profiles[trial.association],
     isLciEntryData: (breed, className) => String(breed).startsWith('LCI') || String(className).startsWith('LCI'),
+    lciDivisions: ['LCI Small','LCI Large','LCI Sighthound Mix'],
     lciStakes: ['Open', 'Excellent', 'Veteran'],
     lciClassOptions: ['LCI Small Open', 'LCI Small Excellent', 'LCI Small Veteran'],
 });
@@ -32,5 +33,11 @@ assert.equal(context.importStakeProblem({ breed: 'WH', className: 'Field Champio
 assert.match(context.importStakeProblem({ breed: 'WH', className: 'JC' }, asfa), /not a stake/);
 assert.match(context.importStakeProblem({ breed: 'WH', className: 'Specials' }, asfa), /not a stake/);
 assert.equal(context.importStakeProblem({ breed: 'LCI Small', className: 'LCI Small Open' }, asfa), '');
+
+for (const breed of ['SH', 'SM', 'sh', 'LCI', 'LCI SH', 'LCI SM']) {
+    assert.match(context.importStakeProblem({breed, className:'Open'}, asfa), /Import error/);
+}
+assert.match(context.importStakeProblem({breed:'LCI Small',className:'Field Champion'}, asfa), /not a stake/);
+assert.equal(context.importStakeProblem({breed:'LCI Sighthound Mix',className:'Excellent'}, asfa), '');
 
 console.log('Jotform import stake validation checks passed.');

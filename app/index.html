@@ -6,7 +6,7 @@
     <title>HALO</title>
     <link rel="icon" href="assets/halo-icon.png" type="image/png">
     <link rel="shortcut icon" href="assets/halo-icon.ico">
-    <link rel="stylesheet" href="styles.css?v=update-status-1">
+    <link rel="stylesheet" href="styles.css?v=refunds-2">
 </head>
 <body>
     <div class="startup-splash" id="startupSplash" aria-hidden="true">
@@ -527,6 +527,7 @@
                             <h2>Trial Entries</h2>
                             <p>Search the master hound database, choose a match, or enter a new hound directly below.</p>
                         </div>
+                        <button type="button" class="secondary" id="openRefunds" data-archive-allowed="true">Cancellations &amp; Refunds</button>
                     </div>
                     <div class="form-message compact" id="entryMessage"></div>
                     <div class="edit-banner" id="entryEditBanner" hidden>
@@ -684,6 +685,7 @@
                         <div><strong>Quick Edit Entries</strong><span class="field-note">Choose columns, drag headers to reorder, edit cells directly, then save all changes at once.</span></div>
                         <div class="entry-grid-trial-filter"><strong>View trials:</strong><div id="entryGridTrialFilter"></div><span id="entryGridTrialSelection" class="entry-grid-trial-selection"></span><span id="entryGridTrialSummary" class="field-note"></span></div>
                         <button type="button" class="secondary small" id="printEntryGridQuickCountButton">Print Quick Count Report</button>
+                        <button type="button" class="secondary small" id="openContacts">Trial Contact List</button>
                         <button type="button" class="secondary small" id="reviewRepeatedFirstTimeButton" hidden>Review Repeat First-Time Entries</button>
                         <div class="entry-grid-columns" id="entryGridColumns"></div>
                         <button type="button" class="primary small" id="saveEntryGridButton">Save All Entry Changes</button>
@@ -2110,10 +2112,102 @@
     <script src="bie_rounds.js?v=20260913-bie-balanced-courses"></script>
     <script src="test_trial_tools.js"></script>
     <script src="updates.js?v=verified-restart-1"></script>
-    <script src="script.js?v=entry-days-1"></script>
+    <dialog id="trialContacts" aria-labelledby="contactsTitle">
+        <div class="contact-controls">
+            <h2 id="contactsTitle">Trial Contact List</h2>
+            <button type="button" class="secondary small" id="closeContacts">Close</button>
+        </div>
+        <label>Trial day<select id="contactDay"></select></label>
+        <div class="contact-controls">
+            <label class="switch"><input type="checkbox" id="contactJudges"> Include assigned judges</label>
+            <button type="button" class="primary small" id="copyContactEmails">Copy BCC emails</button>
+            <button type="button" class="secondary small" id="copyContactPhones">Copy numbers for texting</button>
+            <button type="button" class="secondary small" id="printContacts">Print this day</button>
+        </div>
+        <p class="field-note">All saved entries for this day, including unpaid entries. Paste emails into BCC to keep addresses private.</p>
+        <p class="field-note">Numbers copy with country codes, separated by commas. Use a broadcast service to keep recipients’ numbers private.</p>
+        <div id="contactStatus" role="status"></div>
+        <textarea id="contactFallback" aria-label="Selected contact list for manual copy" hidden readonly></textarea>
+        <div id="contactReport">
+            <strong id="contactTotals"></strong>
+            <div id="contactWarnings"></div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Contact</th><th>Hounds / role</th><th>Email</th><th>Phone</th></tr></thead>
+                    <tbody id="contactRows"></tbody>
+                </table>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="runoffOverride" aria-labelledby="runoffOverrideTitle">
+        <h2 id="runoffOverrideTitle">Edit runoff lineup</h2>
+        <p>Choose which stake winners will run for BOB. Mark a forfeit only when the handler has forfeited BOB. Stake placements stay unchanged.</p>
+        <div id="runoffParticipants"></div>
+        <label>First-place tie and BOB
+            <select id="runoffMode">
+                <option value="auto">Combine when eligible (up to three hounds)</option>
+                <option value="separate">Run the tie and BOB separately</option>
+            </select>
+        </label>
+        <h3>Proposed courses</h3>
+        <div id="runoffPreview" role="status"></div>
+        <p>Changing the lineup clears affected unscored draws. Draw those courses again and repost their colors.</p>
+        <button type="button" class="secondary" id="cancelRunoffOverride">Cancel</button>
+        <button type="button" class="primary" id="saveRunoffOverride">Apply lineup</button>
+    </dialog>
+    <dialog id="refundDialog" aria-labelledby="refundHeading">
+        <div class="refund-tools">
+            <h2 id="refundHeading">Cancellations &amp; Refunds</h2>
+            <button type="button" id="closeRefunds" class="secondary small">Close</button>
+        </div>
+        <p class="field-note">Financial records only. Roll call, draws, scores and official fees stay unchanged. HALO does not send payments.</p>
+        <section id="refundList">
+            <p role="status" id="refundSaved"></p>
+            <div class="refund-tools">
+                <button type="button" class="primary" id="newRefund">Record cancellation</button>
+                <label>Show<select id="refundFilter">
+                    <option value="pending">Refund due</option><option value="all">All records</option>
+                    <option value="paid">Refunded</option><option value="none">No refund</option><option value="void">Voided</option>
+                </select></label>
+                <label>From<input type="date" id="refundFrom"></label>
+                <label>Through<input type="date" id="refundThrough"></label>
+                <label class="refund-find">Search all trials<input id="refundSearch" type="search" placeholder="Owner, hound, trial or email"></label>
+                <button type="button" class="secondary" id="printRefunds">Print list</button>
+            </div>
+            <div id="refundReport">
+                <strong id="refundTotals" role="status"></strong>
+                <div class="table-wrap"><table>
+                    <thead><tr><th>Owner</th><th>Trial day</th><th>Hounds</th><th>Status</th><th>Amount</th><th>Notes / reference</th><th>Actions</th></tr></thead>
+                    <tbody id="refundRows"></tbody>
+                </table></div>
+            </div>
+        </section>
+        <form id="refundEditor" hidden>
+            <label>Trial day<select required id="refundDay"></select></label>
+            <div class="refund-tools" id="refundSelectionTools">
+                <label class="refund-find">Find owner or hound<input type="search" id="refundFind" placeholder="Owner, hound or email"></label>
+                <button type="button" class="secondary" id="refundAll">Select all for this day</button>
+                <button type="button" class="secondary" id="refundClear">Clear selection</button>
+            </div>
+            <fieldset><legend>Cancelled entries for this day</legend><div id="refundDogs"></div></fieldset>
+            <div class="refund-tools">
+                <label>Status<select id="refundStatus">
+                    <option value="pending">Refund due</option><option value="paid">Refunded</option>
+                    <option value="none">No refund</option><option value="void">Void record</option>
+                </select></label>
+                <label><span id="refundAmountLabel">Total for selected entries ($)</span><input id="refundAmount" type="number" min="0.01" step="0.01" max="999999.99" placeholder="Amount unknown"></label>
+                <label class="refund-find">Notes / payment reference<input id="refundNotes" maxlength="500"></label>
+            </div>
+            <p id="refundPreview" role="status"></p>
+            <p id="refundNotice" role="alert"></p>
+            <button type="button" class="secondary" id="cancelRefund">Back to list</button>
+            <button type="submit" class="primary" id="saveRefunds">Save record</button>
+        </form>
+    </dialog>
+    <script src="script.js?v=refunds-2"></script>
     <script src="hound_database_import.js?v=20260810-mac-file-picker"></script>
     <script src="help.js?v=20260930-qc-book"></script>
-    <script src="system_tests.js?v=entry-days-1"></script>
+    <script src="system_tests.js?v=refunds-1"></script>
     <dialog id="entryDayEditor" aria-labelledby="entryDayTitle">
         <h2 id="entryDayTitle">Edit by day</h2>
         <p>Only changed dates will be saved. A courser certificate can be requested without marking the dog as a first-time entry.</p>

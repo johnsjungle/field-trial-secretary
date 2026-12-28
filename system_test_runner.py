@@ -581,8 +581,9 @@ def run_server_system_tests(context: dict, client_results: list[dict] | None = N
 def _version_check(context: dict) -> str:
     data = context["app_version_info"]()
     version = str(data.get("version") or "")
-    if len(version.split(".")) != 3 or not all(part.isdigit() for part in version.split(".")):
-        raise AssertionError("Version number is not semantic major.minor.patch.")
+    parts = version.split(".")
+    if len(parts) not in (3, 4) or not all(part.isdigit() for part in parts):
+        raise AssertionError("Expected a three-part version or a date with a build number.")
     return f"HALO v{version}"
 
 
